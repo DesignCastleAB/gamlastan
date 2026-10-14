@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="14" fill="#0b1b2b"/>
+  <!-- three gabled houses of the old town, shoulder to shoulder -->
+  <path fill="#f2b544" d="M6 54V30l9-12 9 12v24zM24 54V22l10-12 10 12v32zM44 54V32l7-10 7 10v22z"/>
+  <path fill="#0b1b2b" d="M12 40h6v6h-6zM31 36h6v8h-6zM48 42h6v6h-6z"/>
+</svg>

@@ -7,7 +7,8 @@ import * as THREE from "three";
  * knows.
  *
  *   uTime  — seconds on the clock (wind, waves, smoke)
- *   uNight — 0 by day, 1 at night: lit windows and lamps glow with it
+ *   uNight — 0 by day, 1 at night: the lit windows, the stars and the moon follow it
+ *   uLamp  — 0 by day, 1 once the street lights are on: they come on at civil dusk, before the windows
  *   uWet   — 0 dry, 1 after rain: darker, glossier stone, puddles in the setts
  *   uSnow  — 0 none, 1 settled: white on everything that faces the sky
  *   uWind  — strength, 0..1, from the west
@@ -15,6 +16,7 @@ import * as THREE from "three";
 export const world = {
   uTime: { value: 0 },
   uNight: { value: 0 },
+  uLamp: { value: 0 },
   uWet: { value: 0 },
   uSnow: { value: 0 },
   uWind: { value: 0.4 },

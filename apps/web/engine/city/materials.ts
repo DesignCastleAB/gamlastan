@@ -277,16 +277,16 @@ export class CityMaterials {
     m.name = "city-facades";
     m.customProgramCacheKey = () => "city-facades";
     m.onBeforeCompile = (shader) => {
-      shader.uniforms.uNight = world.uNight;
+      shader.uniforms.uLamp = world.uLamp;
       shader.vertexShader = shader.vertexShader
         .replace("#include <common>", "#include <common>\nattribute float aShop;\nvarying float vShop;")
         .replace("#include <begin_vertex>", "#include <begin_vertex>\nvShop = aShop;");
       shader.fragmentShader = shader.fragmentShader
-        .replace("#include <common>", "#include <common>\nuniform float uNight;\nvarying float vShop;")
+        .replace("#include <common>", "#include <common>\nuniform float uLamp;\nvarying float vShop;")
         // after dark a lit shop: its brighter pixels (windows, the lamps behind them) glow warm
         .replace(
           "#include <emissivemap_fragment>",
-          "#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.8, 0.55) * smoothstep(0.25, 0.7, dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15))) * step(0.5, vShop) * smoothstep(1.14, 1.2, vShop) * uNight * 1.6;",
+          "#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.8, 0.55) * smoothstep(0.25, 0.7, dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15))) * step(0.5, vShop) * smoothstep(1.14, 1.2, vShop) * uLamp * 1.6;",
         );
     };
     lampLit(m);

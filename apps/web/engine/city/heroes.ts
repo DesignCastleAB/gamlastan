@@ -251,7 +251,7 @@ export class HeroFacades {
           /* glsl */ `#include <emissivemap_fragment>
           // warm lamplight behind the glass, a shade different room to room
           float heroRoom = fract(sin(floor(vHero.x / 3.0) * 12.9898 + floor(vHero.y / 3.2) * 78.233 + vHero.z) * 43758.5453);
-          totalEmissiveRadiance += mix(vec3(1.0, 0.66, 0.36), vec3(1.0, 0.8, 0.58), heroRoom) * 2.2 * heroLit * uNight;`,
+          totalEmissiveRadiance += mix(vec3(1.0, 0.66, 0.36), vec3(1.0, 0.8, 0.58), heroRoom) * 1.5 * heroLit * uNight;`,
         );
     };
     lampLit(m); // the street lanterns' light (city/lamp-light.ts)

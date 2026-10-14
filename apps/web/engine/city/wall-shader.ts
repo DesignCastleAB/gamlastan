@@ -367,7 +367,8 @@ export const WALL_FRAGMENT = /* glsl */ `
   vec3 dl = h - lamp;
   float lampF = 1.0 / (1.0 + dot(dl, dl) * 0.35);
   vec3 warm = rs3 > 0.92 ? vec3(0.62, 0.72, 1.0) : vec3(1.0, 0.72, 0.42);
-  glow = mix(room * warm * (0.3 + 1.9 * lampF), veilC * vec3(1.0, 0.72, 0.42) * 0.95, veil);
+  // bright enough to read as a lit window from across a square, warm enough to never go white
+  glow = mix(room * warm * (0.6 + 3.2 * lampF), veilC * vec3(1.0, 0.72, 0.42) * 1.5, veil);
   }
   // the sill: stone, its top turned up to the sky and its nose down
   diffuseColor.rgb = mix(diffuseColor.rgb, stone * 0.88, sill);
@@ -387,7 +388,7 @@ export const WALL_FRAGMENT = /* glsl */ `
     roughnessFactor = mix(roughnessFactor, 0.9, w);
     glassHere = 0.0;
   }
-  float litAt = lights < 0.5 ? 0.66 : lights < 1.5 ? 0.3 : 2.0;
+  float litAt = lights < 0.5 ? 0.62 : lights < 1.5 ? 0.3 : 2.0;
   float lit = step(litAt, cityHash(bi * 17.0 + level * 131.0 + sd * 7.31)) * noDoor;
   cityGlow = glow * lit * uNight * glassHere * w;
 }

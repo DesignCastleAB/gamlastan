@@ -15,7 +15,7 @@ import { world } from "../render/uniforms";
  * as if one light hung at that offset — so the pool on the cobbles takes the
  * setts' colour and their wet gloss, the wall under a lantern gets its bright
  * scallop, a wall turned away stays dark, and a roof above sees nothing. All
- * of it scaled by `uNight`, so by day it is not there.
+ * of it scaled by `uLamp` (render/uniforms.ts), so by day it is not there.
  *
  * Each light carries its own height, reach, strength and colour (`LightSpec`):
  * an alley lantern at 4.6 m throws a small soft pool; a catenary lamp over the
@@ -52,8 +52,8 @@ export const lampLight = {
   uLampBox: { value: new THREE.Vector4(0, 0, 1, 1) },
   /** the town's ground, which the stored heights stand on */
   uLampGround: { value: 0 },
-  /** radiant strength; tuned by eye against the night sky's exposure */
-  uLampPower: { value: 12 },
+  /** radiant strength; tuned against the night's exposure (render/sky.ts) so a pool reads warm, not white */
+  uLampPower: { value: 6 },
 };
 
 function blank(v: number) {
@@ -73,7 +73,7 @@ uniform sampler2D uLampTint;
 uniform vec4 uLampBox;
 uniform float uLampGround;
 uniform float uLampPower;
-uniform float uNight;
+uniform float uLamp;
 `;
 
 /**
@@ -84,7 +84,7 @@ uniform float uNight;
  * and the sky's light and the post chain treats it the same.
  */
 const LIGHT_FRAGMENT = /* glsl */ `
-if (uNight > 0.01) {
+if (uLamp > 0.01) {
   vec2 luv = (vLampPos.xz - uLampBox.xy) * uLampBox.zw;
   vec3 lt = texture2D(uLampTint, luv).rgb;
   vec3 irr = lt * lt * ${MAX_LIGHT.toFixed(1)};
@@ -94,7 +94,8 @@ if (uNight > 0.01) {
     vec3 off = vec3((lm.r - 0.5) * ${(2 * MAX_REACH).toFixed(1)}, uLampGround + hr - vLampPos.y, (lm.g - 0.5) * ${(2 * MAX_REACH).toFixed(1)});
     IncidentLight lampL;
     lampL.direction = normalize((viewMatrix * vec4(off, 0.0)).xyz);
-    lampL.color = irr * (uNight * uLampPower / (1.0 + dot(off, off) / (0.28 * hr * hr + 0.5)));
+    // a pool the width of the lane: the falloff eases with the square of the light's height
+    lampL.color = irr * (uLamp * uLampPower / (1.0 + dot(off, off) / (0.45 * hr * hr + 0.5)));
     lampL.visible = true;
     RE_Direct(lampL, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
   }
@@ -111,12 +112,12 @@ export function lampLit(m: THREE.Material) {
   const ownKey = m.customProgramCacheKey.bind(m);
   m.onBeforeCompile = (shader, renderer) => {
     own.call(m, shader, renderer);
-    Object.assign(shader.uniforms, lampLight, { uNight: world.uNight });
+    Object.assign(shader.uniforms, lampLight, { uLamp: world.uLamp });
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", `#include <common>\n${PARS_VERTEX}`)
       .replace("#include <project_vertex>", "#include <project_vertex>\nvLampPos = (modelMatrix * vec4(transformed, 1.0)).xyz;");
-    // uNight may already be declared by the material's own hook
-    const pars = shader.fragmentShader.includes("uniform float uNight;") ? PARS_FRAGMENT.replace("uniform float uNight;\n", "") : PARS_FRAGMENT;
+    // uLamp may already be declared by the material's own hook
+    const pars = shader.fragmentShader.includes("uniform float uLamp;") ? PARS_FRAGMENT.replace("uniform float uLamp;\n", "") : PARS_FRAGMENT;
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>\n${pars}`)
       .replace("#include <lights_fragment_end>", `${LIGHT_FRAGMENT}\n#include <lights_fragment_end>`);
@@ -129,6 +130,11 @@ export function lampLit(m: THREE.Material) {
  * gathers a smooth weight for it — its colour and strength into the tint, the
  * offset towards it and its height, weighted by strength, into the map. Half
  * a metre a texel or finer, over the whole old town.
+ *
+ * Where lights overlap — a square's ring of posts with the lanterns of every
+ * lane that opens on it — their light does not add up in full: the brightest
+ * counts whole and the rest a third, or a square would be floodlit while the
+ * lanes a lantern apart stay dim.
  */
 export function bakeLampMap(lights: LightSpec[], ground = 0) {
   if (!lights.length) return;
@@ -150,6 +156,7 @@ export function bakeLampMap(lights: LightSpec[], ground = 0) {
   const W = Math.ceil((maxX - minX) / texel);
   const H = Math.ceil((maxZ - minZ) / texel);
   const wsum = new Float32Array(W * H);
+  const wmax = new Float32Array(W * H);
   const ox = new Float32Array(W * H);
   const oz = new Float32Array(W * H);
   const oh = new Float32Array(W * H);
@@ -163,11 +170,16 @@ export function bakeLampMap(lights: LightSpec[], ground = 0) {
       for (let i = Math.max(0, Math.floor(cx - r)); i <= Math.min(W - 1, Math.ceil(cx + r)); i++) {
         const dx = l.x - (minX + (i + 0.5) * texel);
         const dz = l.z - (minZ + (j + 0.5) * texel);
-        const d = Math.hypot(dx, dz) / reach;
+        const dist = Math.hypot(dx, dz);
+        const d = dist / reach;
         if (d >= 1) continue;
-        const w = (1 - d * d) * (1 - d * d) * l.power;
+        // a pool, not a flood: a lamp's light on the ground falls with the cube of the cosine — a third of
+        // what is under it at one height out, a tenth at two — and the edge of the reach is eased to nothing
+        const hh = l.h * l.h;
+        const w = (1 - d * d) * (1 - d * d) * Math.pow(1 + (dist * dist) / hh, -1.5) * l.power;
         const k = j * W + i;
         wsum[k] = wsum[k]! + w;
+        wmax[k] = Math.max(wmax[k]!, w);
         ox[k] = ox[k]! + dx * w;
         oz[k] = oz[k]! + dz * w;
         oh[k] = oh[k]! + l.h * w;
@@ -189,7 +201,9 @@ export function bakeLampMap(lights: LightSpec[], ground = 0) {
     map[k * 4 + 1] = byte(oz[k]! / w / (2 * MAX_REACH) + 0.5);
     map[k * 4 + 2] = byte(oh[k]! / w / MAX_HEIGHT);
     map[k * 4 + 3] = 255;
-    for (let c = 0; c < 3; c++) tint[k * 4 + c] = byte(Math.sqrt(rgb[k * 3 + c]! / MAX_LIGHT));
+    // the overlap saturates: the strongest light whole, what the others add at a third
+    const overlap = (wmax[k]! + 0.35 * (w - wmax[k]!)) / w;
+    for (let c = 0; c < 3; c++) tint[k * 4 + c] = byte(Math.sqrt((rgb[k * 3 + c]! * overlap) / MAX_LIGHT));
     tint[k * 4 + 3] = 255;
   }
   const texture = (px: Uint8Array) => {

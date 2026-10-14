@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { BloomEffect, Effect, EffectComposer, EffectPass, RenderPass, SMAAEffect, SMAAPreset, ToneMappingEffect, ToneMappingMode } from "postprocessing";
 import { N8AOPostPass } from "n8ao";
 import type { Quality } from "../core/quality";
+import { world } from "./uniforms";
 
 /**
  * Exposure before tone mapping. The composer's neutral tone mapping never
@@ -56,7 +57,8 @@ export class Pipeline {
       const ao = new N8AOPostPass(scene, camera, size.x, size.y);
       ao.configuration.aoRadius = 3.5;
       ao.configuration.distanceFalloff = 1.5;
-      ao.configuration.intensity = 2.2;
+      // 2.2 crushed every corner and doorway to black; the sky light has to survive the occlusion
+      ao.configuration.intensity = 1.4;
       ao.configuration.halfRes = q.aoHalfRes;
       ao.configuration.gammaCorrection = false;
       // N8AO finds a transparent material in the scene (the clouds, the car's glass) and turns
@@ -70,7 +72,8 @@ export class Pipeline {
       composer.addPass(ao);
       this.ao = ao;
     }
-    this.bloom = new BloomEffect({ luminanceThreshold: 0.92, luminanceSmoothing: 0.1, mipmapBlur: true, intensity: 0.7, radius: 0.6, levels: q.bloomLevels });
+    // the threshold sits above a sunlit wall by day and drops at night (render) so the lanterns and the lit windows halo
+    this.bloom = new BloomEffect({ luminanceThreshold: 0.92, luminanceSmoothing: 0.15, mipmapBlur: true, intensity: 0.8, radius: 0.7, levels: q.bloomLevels });
     const tone = new ToneMappingEffect({ mode: ToneMappingMode.NEUTRAL });
     this.exposure = new ExposureEffect();
     composer.addPass(new EffectPass(camera, this.bloom, new SMAAEffect({ preset: SMAAPreset.HIGH }), this.exposure, tone));
@@ -79,6 +82,7 @@ export class Pipeline {
 
   render(dtMs: number) {
     if (this.exposure) this.exposure.exposure = this.renderer.toneMappingExposure * 2;
+    if (this.bloom) this.bloom.luminanceMaterial.threshold = 0.92 - 0.22 * world.uLamp.value;
     if (this.composer) this.composer.render(dtMs / 1000);
     else this.renderer.render(this.scene, this.camera);
   }

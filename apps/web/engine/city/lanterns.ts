@@ -49,11 +49,12 @@ const WARM = LAMP_LIGHT.clone();
 const COOL = new THREE.Color("#fff1dd");
 const SPEC: Record<Kind, { h: number; reach: number; power: number; color: THREE.Color; apart: number }> = {
   // h: the glass's centre above the street; apart: no two lights of any kind closer than this to one of these
-  wall: { h: 4.6, reach: 8, power: 0.85, color: WARM, apart: 9 },
-  low: { h: 3.3, reach: 7.5, power: 0.8, color: WARM, apart: 13 },
-  period: { h: 5.9, reach: 13, power: 1.5, color: WARM, apart: 16 },
-  catenary: { h: 7.4, reach: 15, power: 1.9, color: new THREE.Color("#ffe8cc"), apart: 16 },
-  led: { h: 9.4, reach: 20, power: 2.2, color: COOL, apart: 14 },
+  // reach: far enough that one lamp's pool meets the next one's along the street
+  wall: { h: 4.6, reach: 11, power: 0.85, color: WARM, apart: 9 },
+  low: { h: 3.3, reach: 10, power: 0.8, color: WARM, apart: 13 },
+  period: { h: 5.9, reach: 16, power: 1.5, color: WARM, apart: 16 },
+  catenary: { h: 7.4, reach: 18, power: 1.9, color: new THREE.Color("#ffe8cc"), apart: 16 },
+  led: { h: 9.4, reach: 22, power: 2.2, color: COOL, apart: 14 },
 };
 
 /** A building wall, its outward normal, and how high it stands, for the brackets and wires to find. */
@@ -304,7 +305,7 @@ export function placeLanterns(data: CityData): Lamp[] {
     const y = 0; // each lamp stands on its own ground: set at the end
     const w = st.width / 2;
     let side = hash(st.id) < 0.5 ? 1 : -1;
-    walk(st.points, 26, st.id, (p, [tx, tz]) => {
+    walk(st.points, 22, st.id, (p, [tx, tz]) => {
       side = -side;
       const nOf = (s: number): XZ => [-tz * s, tx * s];
       if (!st.bridge) {
@@ -696,13 +697,13 @@ export class StreetLanterns {
     mat.name = "city-lanterns";
     mat.customProgramCacheKey = () => "city-lanterns";
     mat.onBeforeCompile = (shader) => {
-      shader.uniforms.uNight = world.uNight;
+      shader.uniforms.uLamp = world.uLamp;
       shader.uniforms.uLampGlass = { value: LAMP_LIGHT };
       shader.vertexShader = shader.vertexShader
         .replace("#include <common>", "#include <common>\nattribute float aGlow;\nvarying float vGlow;")
         .replace("#include <begin_vertex>", "#include <begin_vertex>\nvGlow = aGlow;");
       shader.fragmentShader = shader.fragmentShader
-        .replace("#include <common>", "#include <common>\nuniform float uNight;\nuniform vec3 uLampGlass;\nvarying float vGlow;")
+        .replace("#include <common>", "#include <common>\nuniform float uLamp;\nuniform vec3 uLampGlass;\nvarying float vGlow;")
         // the glass: pale and a little milky by day, not metal
         .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor *= 1.0 - min(vGlow, 1.0);")
         .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.55, 0.52, 0.45), min(vGlow, 1.0));")
@@ -711,7 +712,7 @@ export class StreetLanterns {
         .replace(
           "#include <emissivemap_fragment>",
           "#include <emissivemap_fragment>\n{ vec3 glass = vGlow > 1.5 ? vec3(0.95, 0.93, 0.88) * 1.4 : uLampGlass * vec3(1.0, 0.74, 0.42);\n" +
-            "totalEmissiveRadiance += glass * min(vGlow, 1.0) * uNight * 5.0 * clamp(length(vViewPosition) / 40.0, 1.0, 3.0); }",
+            "totalEmissiveRadiance += glass * min(vGlow, 1.0) * uLamp * 5.0 * clamp(length(vViewPosition) / 40.0, 1.0, 3.0); }",
         );
     };
     prepare(mat);

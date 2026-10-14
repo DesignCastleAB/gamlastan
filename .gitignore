@@ -1,0 +1,16 @@
+node_modules
+.next
+out
+*.log
+.DS_Store
+tsconfig.tsbuildinfo
+next-env.d.ts
+apps/web/public/draco
+apps/web/public/basis
+apps/web/screenshots/
+# Raw asset sources are hundreds of megabytes and regenerable; public/ holds the built files.
+apps/web/assets-src/
+# Credentials never go in git.
+.env
+.env.*
+!.env.example

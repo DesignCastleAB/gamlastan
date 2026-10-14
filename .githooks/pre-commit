@@ -1,0 +1,29 @@
+#!/bin/sh
+# Reject any staged file over 50 MB.
+#
+# The repository carries 3D assets, and a large one committed by accident is
+# what leads to a history rewrite later, which is how uncommitted work gets
+# lost. Cheaper to refuse it here. See CLAUDE.md, Git safety.
+LIMIT=$((50 * 1024 * 1024))
+fail=0
+for f in $(git diff --cached --name-only --diff-filter=ACM); do
+    [ -f "$f" ] || continue
+    size=$(wc -c < "$f" | tr -d ' ')
+    if [ "$size" -gt "$LIMIT" ]; then
+        printf 'pre-commit: %s is %s MB, over the 50 MB limit\n' "$f" "$((size / 1024 / 1024))" >&2
+        fail=1
+    fi
+done
+if [ "$fail" -ne 0 ]; then
+    echo "" >&2
+    echo "Put large assets outside git, or commit with --no-verify if you are certain." >&2
+    exit 1
+fi
+
+# The engine's frame must not get slower. The gate needs a browser with a GPU
+# and the dev server, so it is not run here — only asked for, whenever the
+# commit touches the engine.
+if git diff --cached --name-only | grep -q '^apps/web/engine/'; then
+    echo "pre-commit: this touches apps/web/engine/ — run \`pnpm --filter web perf\` (dev server on :3200, or \`--port=\`) before pushing." >&2
+fi
+exit 0

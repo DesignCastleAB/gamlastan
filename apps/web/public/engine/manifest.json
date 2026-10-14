@@ -1,0 +1,907 @@
+{
+  "kit-anchor": {
+    "name": "kit-anchor",
+    "class": "kit",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/parts.py",
+    "notes": "Gamla Stan facade kit",
+    "bytes": 2832,
+    "triangles": 72,
+    "materials": [
+      "iron"
+    ],
+    "textures": 0
+  },
+  "kit-bollard": {
+    "name": "kit-bollard",
+    "class": "kit",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/parts.py",
+    "notes": "Gamla Stan facade kit",
+    "bytes": 3132,
+    "triangles": 104,
+    "materials": [
+      "iron"
+    ],
+    "textures": 0
+  },
+  "kit-bollard.lod1": {
+    "name": "kit-bollard.lod1",
+    "class": "kit",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/parts.py",
+    "notes": "Gamla Stan facade kit",
+    "bytes": 2784,
+    "triangles": 52,
+    "materials": [
+      "iron"
+    ],
+    "textures": 0
+  },
+  "kit-chimney": {
+    "name": "kit-chimney",
+    "class": "kit",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/parts.py",
+    "notes": "Gamla Stan facade kit",
+    "bytes": 4244,
+    "triangles": 48,
+    "materials": [
+      "brick",
+      "limestone",
+      "clay_tile"
+    ],
+    "textures": 0
+  },
+  "kit-cornice": {
+    "name": "kit-cornice",
+    "class": "kit",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/parts.py",
+    "notes": "Gamla Stan facade kit",
+    "bytes": 2436,
+    "triangles": 48,
+    "materials": [
+      "limestone"
+    ],
+    "textures": 0
+  },
+  "kit-door": {
+    "name": "kit-door",
+    "class": "kit",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/parts.py",
+    "notes": "Gamla Stan facade kit",
+    "bytes": 4092,
+    "triangles": 84,
+    "materials": [
+      "oak",
+      "limestone"
+    ],
+    "textures": 0
+  },
+  "kit-door.lod1": {
+    "name": "kit-door.lod1",
+    "class": "kit",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/parts.py",
+    "notes": "Gamla Stan facade kit",
+    "bytes": 3544,
+    "triangles": 32,
+    "materials": [
+      "oak",
+      "limestone"
+    ],
+    "textures": 0
+  },
+  "kit-dormer": {
+    "name": "kit-dormer",
+    "class": "kit",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/parts.py",
+    "notes": "Gamla Stan facade kit",
+    "bytes": 9112,
+    "triangles": 224,
+    "materials": [
+      "plaster",
+      "glass",
+      "oak",
+      "limestone",
+      "sheet_metal"
+    ],
+    "textures": 0
+  },
+  "kit-dormer.lod1": {
+    "name": "kit-dormer.lod1",
+    "class": "kit",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/parts.py",
+    "notes": "Gamla Stan facade kit",
+    "bytes": 7632,
+    "triangles": 84,
+    "materials": [
+      "plaster",
+      "glass",
+      "oak",
+      "limestone",
+      "sheet_metal"
+    ],
+    "textures": 0
+  },
+  "kit-lamp": {
+    "name": "kit-lamp",
+    "class": "kit",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/parts.py",
+    "notes": "Gamla Stan facade kit",
+    "bytes": 3940,
+    "triangles": 72,
+    "materials": [
+      "iron",
+      "glass"
+    ],
+    "textures": 0
+  },
+  "kit-portal": {
+    "name": "kit-portal",
+    "class": "kit",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/parts.py",
+    "notes": "Gamla Stan facade kit",
+    "bytes": 14400,
+    "triangles": 632,
+    "materials": [
+      "limestone",
+      "oak",
+      "glass",
+      "iron"
+    ],
+    "textures": 0
+  },
+  "kit-portal.lod1": {
+    "name": "kit-portal.lod1",
+    "class": "kit",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/parts.py",
+    "notes": "Gamla Stan facade kit",
+    "bytes": 8884,
+    "triangles": 250,
+    "materials": [
+      "limestone",
+      "oak",
+      "glass",
+      "iron"
+    ],
+    "textures": 0
+  },
+  "kit-quay": {
+    "name": "kit-quay",
+    "class": "kit",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/parts.py",
+    "notes": "Gamla Stan facade kit",
+    "bytes": 4412,
+    "triangles": 92,
+    "materials": [
+      "limestone",
+      "granite"
+    ],
+    "textures": 0
+  },
+  "kit-window": {
+    "name": "kit-window",
+    "class": "kit",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/parts.py",
+    "notes": "Gamla Stan facade kit",
+    "bytes": 7016,
+    "triangles": 176,
+    "materials": [
+      "glass",
+      "oak",
+      "limestone",
+      "sheet_metal"
+    ],
+    "textures": 0
+  },
+  "kit-window-attic": {
+    "name": "kit-window-attic",
+    "class": "kit",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/parts.py",
+    "notes": "Gamla Stan facade kit",
+    "bytes": 6912,
+    "triangles": 164,
+    "materials": [
+      "glass",
+      "oak",
+      "limestone",
+      "sheet_metal"
+    ],
+    "textures": 0
+  },
+  "kit-window-attic.lod1": {
+    "name": "kit-window-attic.lod1",
+    "class": "kit",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/parts.py",
+    "notes": "Gamla Stan facade kit",
+    "bytes": 6136,
+    "triangles": 70,
+    "materials": [
+      "glass",
+      "oak",
+      "limestone",
+      "sheet_metal"
+    ],
+    "textures": 0
+  },
+  "kit-window-tall": {
+    "name": "kit-window-tall",
+    "class": "kit",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/parts.py",
+    "notes": "Gamla Stan facade kit",
+    "bytes": 7160,
+    "triangles": 188,
+    "materials": [
+      "glass",
+      "oak",
+      "limestone",
+      "sheet_metal"
+    ],
+    "textures": 0
+  },
+  "kit-window-tall.lod1": {
+    "name": "kit-window-tall.lod1",
+    "class": "kit",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/parts.py",
+    "notes": "Gamla Stan facade kit",
+    "bytes": 6168,
+    "triangles": 68,
+    "materials": [
+      "glass",
+      "oak",
+      "limestone",
+      "sheet_metal"
+    ],
+    "textures": 0
+  },
+  "kit-window.lod1": {
+    "name": "kit-window.lod1",
+    "class": "kit",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/parts.py",
+    "notes": "Gamla Stan facade kit",
+    "bytes": 6120,
+    "triangles": 64,
+    "materials": [
+      "glass",
+      "oak",
+      "limestone",
+      "sheet_metal"
+    ],
+    "textures": 0
+  },
+  "hero-lighthouse": {
+    "name": "hero-lighthouse",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "A lighthouse for a skerry.",
+    "bytes": 23320,
+    "triangles": 1090,
+    "materials": [
+      "granite",
+      "plaster",
+      "limestone",
+      "glass",
+      "copper",
+      "iron",
+      "oak",
+      "sheet_metal"
+    ],
+    "textures": 0
+  },
+  "hero-lighthouse.lod1": {
+    "name": "hero-lighthouse.lod1",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "A lighthouse for a skerry.",
+    "bytes": 21180,
+    "triangles": 910,
+    "materials": [
+      "granite",
+      "plaster",
+      "limestone",
+      "glass",
+      "copper",
+      "iron",
+      "oak",
+      "sheet_metal"
+    ],
+    "textures": 0
+  },
+  "hero-lighthouse.lod2": {
+    "name": "hero-lighthouse.lod2",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "A lighthouse for a skerry.",
+    "bytes": 7488,
+    "triangles": 164,
+    "materials": [
+      "granite",
+      "plaster",
+      "limestone",
+      "glass",
+      "copper"
+    ],
+    "textures": 0
+  },
+  "hero-lighthouse.lod3": {
+    "name": "hero-lighthouse.lod3",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "A lighthouse for a skerry.",
+    "bytes": 7496,
+    "triangles": 164,
+    "materials": [
+      "granite",
+      "plaster",
+      "limestone",
+      "glass",
+      "copper"
+    ],
+    "textures": 0
+  },
+  "hero-windmill": {
+    "name": "hero-windmill",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "A post mill; `sails` turns on the windshaft.",
+    "bytes": 17788,
+    "triangles": 728,
+    "materials": [
+      "oak",
+      "cloth",
+      "limestone",
+      "falu_timber",
+      "sheet_metal"
+    ],
+    "textures": 0
+  },
+  "hero-windmill.lod1": {
+    "name": "hero-windmill.lod1",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "A post mill; `sails` turns on the windshaft.",
+    "bytes": 17792,
+    "triangles": 728,
+    "materials": [
+      "oak",
+      "cloth",
+      "limestone",
+      "falu_timber",
+      "sheet_metal"
+    ],
+    "textures": 0
+  },
+  "hero-windmill.lod2": {
+    "name": "hero-windmill.lod2",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "A post mill; `sails` turns on the windshaft.",
+    "bytes": 10736,
+    "triangles": 240,
+    "materials": [
+      "oak",
+      "cloth",
+      "limestone",
+      "falu_timber",
+      "sheet_metal"
+    ],
+    "textures": 0
+  },
+  "hero-windmill.lod3": {
+    "name": "hero-windmill.lod3",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "A post mill; `sails` turns on the windshaft.",
+    "bytes": 10736,
+    "triangles": 240,
+    "materials": [
+      "oak",
+      "cloth",
+      "limestone",
+      "falu_timber",
+      "sheet_metal"
+    ],
+    "textures": 0
+  },
+  "hero-linden.lod1": {
+    "name": "hero-linden.lod1",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "The linden. `crown` is its own node, hidden when the tree goes bare.",
+    "bytes": 10124,
+    "triangles": 268,
+    "materials": [
+      "leaf",
+      "oak"
+    ],
+    "textures": 0
+  },
+  "hero-linden.lod2": {
+    "name": "hero-linden.lod2",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "The linden. `crown` is its own node, hidden when the tree goes bare.",
+    "bytes": 7612,
+    "triangles": 176,
+    "materials": [
+      "leaf",
+      "oak"
+    ],
+    "textures": 0
+  },
+  "hero-linden.lod3": {
+    "name": "hero-linden.lod3",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "The linden. `crown` is its own node, hidden when the tree goes bare.",
+    "bytes": 5284,
+    "triangles": 76,
+    "materials": [
+      "leaf",
+      "oak"
+    ],
+    "textures": 0
+  },
+  "hero-ship": {
+    "name": "hero-ship",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "A sailing ship; `sail` is its own node, furled at the berth.",
+    "bytes": 7180,
+    "triangles": 190,
+    "materials": [
+      "cloth",
+      "tarred_wood",
+      "oak"
+    ],
+    "textures": 0
+  },
+  "hero-ship.lod1": {
+    "name": "hero-ship.lod1",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "A sailing ship; `sail` is its own node, furled at the berth.",
+    "bytes": 7188,
+    "triangles": 190,
+    "materials": [
+      "cloth",
+      "tarred_wood",
+      "oak"
+    ],
+    "textures": 0
+  },
+  "hero-ship.lod2": {
+    "name": "hero-ship.lod2",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "A sailing ship; `sail` is its own node, furled at the berth.",
+    "bytes": 5816,
+    "triangles": 98,
+    "materials": [
+      "cloth",
+      "tarred_wood",
+      "oak"
+    ],
+    "textures": 0
+  },
+  "hero-ship.lod3": {
+    "name": "hero-ship.lod3",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "A sailing ship; `sail` is its own node, furled at the berth.",
+    "bytes": 5816,
+    "triangles": 98,
+    "materials": [
+      "cloth",
+      "tarred_wood",
+      "oak"
+    ],
+    "textures": 0
+  },
+  "hero-tower-l": {
+    "name": "hero-tower-l",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "A church or guild tower, tall (size 5).",
+    "bytes": 12632,
+    "triangles": 298,
+    "materials": [
+      "granite",
+      "plaster",
+      "limestone",
+      "copper",
+      "iron",
+      "brick",
+      "glass",
+      "oak"
+    ],
+    "textures": 0
+  },
+  "hero-tower-l.lod1": {
+    "name": "hero-tower-l.lod1",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "A church or guild tower, tall (size 5).",
+    "bytes": 12632,
+    "triangles": 298,
+    "materials": [
+      "granite",
+      "plaster",
+      "limestone",
+      "copper",
+      "iron",
+      "brick",
+      "glass",
+      "oak"
+    ],
+    "textures": 0
+  },
+  "hero-tower-l.lod2": {
+    "name": "hero-tower-l.lod2",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "A church or guild tower, tall (size 5).",
+    "bytes": 7844,
+    "triangles": 110,
+    "materials": [
+      "granite",
+      "plaster",
+      "limestone",
+      "copper",
+      "iron",
+      "brick"
+    ],
+    "textures": 0
+  },
+  "hero-tower-l.lod3": {
+    "name": "hero-tower-l.lod3",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "A church or guild tower, tall (size 5).",
+    "bytes": 6156,
+    "triangles": 62,
+    "materials": [
+      "granite",
+      "plaster",
+      "limestone",
+      "copper",
+      "iron"
+    ],
+    "textures": 0
+  },
+  "hero-tower-m": {
+    "name": "hero-tower-m",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "A church or guild tower, middle (size 3-4).",
+    "bytes": 12780,
+    "triangles": 298,
+    "materials": [
+      "granite",
+      "plaster",
+      "limestone",
+      "copper",
+      "iron",
+      "brick",
+      "glass",
+      "oak"
+    ],
+    "textures": 0
+  },
+  "hero-tower-m.lod1": {
+    "name": "hero-tower-m.lod1",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "A church or guild tower, middle (size 3-4).",
+    "bytes": 12780,
+    "triangles": 298,
+    "materials": [
+      "granite",
+      "plaster",
+      "limestone",
+      "copper",
+      "iron",
+      "brick",
+      "glass",
+      "oak"
+    ],
+    "textures": 0
+  },
+  "hero-tower-m.lod2": {
+    "name": "hero-tower-m.lod2",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "A church or guild tower, middle (size 3-4).",
+    "bytes": 7852,
+    "triangles": 110,
+    "materials": [
+      "granite",
+      "plaster",
+      "limestone",
+      "copper",
+      "iron",
+      "brick"
+    ],
+    "textures": 0
+  },
+  "hero-tower-m.lod3": {
+    "name": "hero-tower-m.lod3",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "A church or guild tower, middle (size 3-4).",
+    "bytes": 6164,
+    "triangles": 62,
+    "materials": [
+      "granite",
+      "plaster",
+      "limestone",
+      "copper",
+      "iron"
+    ],
+    "textures": 0
+  },
+  "hero-tower-s": {
+    "name": "hero-tower-s",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "A church or guild tower, small (size 1-2).",
+    "bytes": 12780,
+    "triangles": 298,
+    "materials": [
+      "granite",
+      "plaster",
+      "limestone",
+      "copper",
+      "iron",
+      "brick",
+      "glass",
+      "oak"
+    ],
+    "textures": 0
+  },
+  "hero-tower-s.lod1": {
+    "name": "hero-tower-s.lod1",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "A church or guild tower, small (size 1-2).",
+    "bytes": 12780,
+    "triangles": 298,
+    "materials": [
+      "granite",
+      "plaster",
+      "limestone",
+      "copper",
+      "iron",
+      "brick",
+      "glass",
+      "oak"
+    ],
+    "textures": 0
+  },
+  "hero-tower-s.lod2": {
+    "name": "hero-tower-s.lod2",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "A church or guild tower, small (size 1-2).",
+    "bytes": 7856,
+    "triangles": 110,
+    "materials": [
+      "granite",
+      "plaster",
+      "limestone",
+      "copper",
+      "iron",
+      "brick"
+    ],
+    "textures": 0
+  },
+  "hero-tower-s.lod3": {
+    "name": "hero-tower-s.lod3",
+    "class": "hero",
+    "author": "generated for this project",
+    "licence": "own work",
+    "source": "blender/kit/heroes.py",
+    "notes": "A church or guild tower, small (size 1-2).",
+    "bytes": 6168,
+    "triangles": 62,
+    "materials": [
+      "granite",
+      "plaster",
+      "limestone",
+      "copper",
+      "iron"
+    ],
+    "textures": 0
+  },
+  "walker": {
+    "name": "walker",
+    "class": "player",
+    "author": "Mixamo (Adobe), rigged character and animations",
+    "licence": "Mixamo royalty-free licence; source files not redistributed",
+    "source": "blender/character.py",
+    "notes": "height 1.58 m; clips: idle, walk, run, jump",
+    "bytes": 2646068,
+    "triangles": 42818,
+    "materials": [
+      "Ch01_body",
+      "Ch01_hair"
+    ],
+    "textures": 4
+  },
+  "yacht": {
+    "name": "yacht",
+    "class": "vehicle",
+    "author": "unknown \u2014 marketplace download (Sketchfab layout), from the original world (public/models/yacht.glb before 62ec3c9)",
+    "licence": "unknown \u2014 owner to confirm before public release",
+    "source": "git show 62ec3c9^:apps/web/public/models/yacht.glb",
+    "notes": "a yacht: one hull mesh 'korpus1', 8.2 x 15.7 x 40.3 units, normal map DirectX-style",
+    "bytes": 1971924,
+    "triangles": 8534,
+    "materials": [
+      "01 - Default"
+    ],
+    "textures": 3
+  },
+  "ch02": {
+    "name": "ch02",
+    "class": "character",
+    "author": "Mixamo (Adobe), rigged character and animations",
+    "licence": "Mixamo royalty-free licence; source files not redistributed",
+    "source": "blender/character.py",
+    "notes": "height 1.66 m; clips: idle, walk, run, jump",
+    "bytes": 1251356,
+    "triangles": 18083,
+    "materials": [
+      "Ch02_body",
+      "Ch02_hair"
+    ],
+    "textures": 5
+  },
+  "ch04": {
+    "name": "ch04",
+    "class": "character",
+    "author": "Mixamo (Adobe), rigged character and animations",
+    "licence": "Mixamo royalty-free licence; source files not redistributed",
+    "source": "blender/character.py",
+    "notes": "height 1.68 m; clips: idle, walk, run, jump",
+    "bytes": 1261944,
+    "triangles": 11999,
+    "materials": [
+      "Ch04_body"
+    ],
+    "textures": 5
+  },
+  "ch09": {
+    "name": "ch09",
+    "class": "character",
+    "author": "Mixamo (Adobe), rigged character and animations",
+    "licence": "Mixamo royalty-free licence; source files not redistributed",
+    "source": "blender/character.py",
+    "notes": "height 1.73 m; clips: idle, walk, run, jump",
+    "bytes": 818036,
+    "triangles": 11999,
+    "materials": [
+      "Ch09_body"
+    ],
+    "textures": 4
+  },
+  "eve": {
+    "name": "eve",
+    "class": "character",
+    "author": "Mixamo (Adobe), rigged character and animations",
+    "licence": "Mixamo royalty-free licence; source files not redistributed",
+    "source": "blender/character.py",
+    "notes": "height 1.85 m; clips: idle, walk, run, jump",
+    "bytes": 952100,
+    "triangles": 11998,
+    "materials": [
+      "SpacePirate_M"
+    ],
+    "textures": 3
+  },
+  "remy": {
+    "name": "remy",
+    "class": "character",
+    "author": "Mixamo (Adobe), rigged character and animations",
+    "licence": "Mixamo royalty-free licence; source files not redistributed",
+    "source": "blender/character.py",
+    "notes": "height 1.75 m; clips: idle, walk, run, jump",
+    "bytes": 3257196,
+    "triangles": 16606,
+    "materials": [
+      "Bodymat",
+      "Bottommat",
+      "Eyelashmat",
+      "Hairmat",
+      "Shoesmat",
+      "Topmat"
+    ],
+    "textures": 21
+  }
+}

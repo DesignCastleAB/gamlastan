@@ -1,0 +1,51 @@
+html, body { margin: 0; padding: 0; height: 100%; background: #0b1b2b; overflow: hidden; font-family: ui-sans-serif, system-ui, sans-serif; }
+
+/* ---- the minimap: dark glass in the corner ---------------------------- */
+.minimap {
+  position: fixed;
+  z-index: 12;
+  right: 16px;
+  bottom: 16px;
+  width: 200px;
+  height: 150px;
+  overflow: hidden;
+  background: rgba(10, 16, 26, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  backdrop-filter: blur(8px);
+}
+.minimap canvas { display: block; width: 100%; height: 100%; }
+.minimap .minimap-over { pointer-events: none; position: absolute; inset: 0; }
+
+/* the credits owed for what is on screen: small, always visible */
+.city-credits {
+  position: fixed;
+  left: 8px;
+  bottom: 6px;
+  z-index: 20;
+  font: 10px/1.3 system-ui, sans-serif;
+  color: rgba(255, 255, 255, 0.85);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+  pointer-events: auto;
+  max-width: 60vw;
+}
+.city-credits:empty { display: none; }
+
+/* the key to press where the walker stands: as quiet as the credits */
+.city-hint {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 20;
+  padding: 3px 9px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.28);
+  font: 11px/1.3 system-ui, sans-serif;
+  letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.85);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.city-hint:empty { display: none; }

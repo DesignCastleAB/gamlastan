@@ -1,0 +1,16 @@
+{
+  // The city pipeline scripts build the world the app draws, so they are
+  // typechecked like the app is. `scripts/assets/*` is deliberately left out:
+  // it carries pre-existing errors (missing @types for draco3dgltf, gltf-transform
+  // option drift) that belong to the asset pipeline, not here.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    "incremental": false,
+    "noEmit": true
+  },
+  "include": ["scripts/city/**/*.ts", "src/lib/**/*.ts"],
+  "exclude": ["node_modules"]
+}

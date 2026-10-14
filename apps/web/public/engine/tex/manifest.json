@@ -1,0 +1,42 @@
+{
+  "plaster": {
+    "source": "ambientCG PaintedPlaster017",
+    "licence": "CC0 1.0",
+    "url": "https://ambientcg.com/view?id=PaintedPlaster017"
+  },
+  "cobble": {
+    "source": "ambientCG PavingStones141",
+    "licence": "CC0 1.0",
+    "url": "https://ambientcg.com/view?id=PavingStones141"
+  },
+  "tile": {
+    "source": "ambientCG RoofingTiles014B",
+    "licence": "CC0 1.0",
+    "url": "https://ambientcg.com/view?id=RoofingTiles014B"
+  },
+  "metal": {
+    "source": "ambientCG Metal046B",
+    "licence": "CC0 1.0",
+    "url": "https://ambientcg.com/view?id=Metal046B"
+  },
+  "copper": {
+    "source": "ambientCG Metal032",
+    "licence": "CC0 1.0",
+    "url": "https://ambientcg.com/view?id=Metal032"
+  },
+  "brick": {
+    "source": "ambientCG Bricks102",
+    "licence": "CC0 1.0",
+    "url": "https://ambientcg.com/view?id=Bricks102"
+  },
+  "stone": {
+    "source": "ambientCG PavingStones128",
+    "licence": "CC0 1.0",
+    "url": "https://ambientcg.com/view?id=PavingStones128"
+  },
+  "wood": {
+    "source": "ambientCG Planks023A",
+    "licence": "CC0 1.0",
+    "url": "https://ambientcg.com/view?id=Planks023A"
+  }
+}

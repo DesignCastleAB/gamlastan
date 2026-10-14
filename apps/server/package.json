@@ -4,10 +4,10 @@
   "version": "0.0.1",
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/main.ts",
-    "start": "tsx src/main.ts",
+    "dev": "NODE_OPTIONS=--no-warnings=ExperimentalWarning tsx watch src/main.ts",
+    "start": "NODE_OPTIONS=--no-warnings=ExperimentalWarning tsx src/main.ts",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/*.test.ts",
+    "test": "NODE_OPTIONS=--no-warnings=ExperimentalWarning tsx --test src/*.test.ts",
     "bots": "tsx src/bots.ts"
   },
   "dependencies": {

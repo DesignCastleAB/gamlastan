@@ -68,7 +68,7 @@ class Client {
 }
 
 test("integration: two clients join, state shows up in the other's snapshot, health answers", async () => {
-  const server = await startServer({ port: 0, log: () => {} });
+  const server = await startServer({ port: 0, log: () => {}, dbPath: ":memory:" });
   const url = `ws://127.0.0.1:${server.port}`;
   try {
     const a = new Client(url);
@@ -130,7 +130,7 @@ test("integration: two clients join, state shows up in the other's snapshot, hea
 });
 
 test("integration: a socket that does not join in time, or sends junk first, is closed", async () => {
-  const server = await startServer({ port: 0, joinTimeoutMs: 200, log: () => {} });
+  const server = await startServer({ port: 0, joinTimeoutMs: 200, log: () => {}, dbPath: ":memory:" });
   const url = `ws://127.0.0.1:${server.port}`;
   try {
     const silent = new Client(url);
@@ -162,7 +162,7 @@ test("integration: a socket that does not join in time, or sends junk first, is 
 });
 
 test("integration: ORIGINS restricts upgrades", async () => {
-  const server = await startServer({ port: 0, origins: ["https://gamlastan.example"], log: () => {} });
+  const server = await startServer({ port: 0, origins: ["https://gamlastan.example"], log: () => {}, dbPath: ":memory:" });
   const url = `ws://127.0.0.1:${server.port}`;
   try {
     const ok = new Client(url, "https://gamlastan.example");

@@ -14,3 +14,6 @@ apps/web/assets-src/
 .env
 .env.*
 !.env.example
+
+# The presence server's SQLite file (accounts, sessions): local data, never in git.
+apps/server/data/

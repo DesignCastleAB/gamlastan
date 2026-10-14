@@ -8,6 +8,7 @@ import type { Look as WireLook, PlayerState } from "@gamlastan/protocol";
 import { useGame, type GameState } from "@/store/game";
 import { perf } from "@/lib/perf";
 import { connectPresence, type PresenceStatus } from "@/lib/presence";
+import { useAuth } from "@/store/auth";
 import { CityMinimap } from "./CityMinimap";
 
 declare global {
@@ -101,6 +102,8 @@ export function EngineWorld() {
     const presence = connectPresence({
       name,
       look: look as WireLook,
+      // signed in: the server names the walker after the account, whatever was typed
+      token: useAuth.getState().token ?? undefined,
       onStatus: (status, attempt) => {
         const c = connectionOf(status, attempt);
         if (c !== "online") {
@@ -113,10 +116,12 @@ export function EngineWorld() {
           engine.setOthers([], presence.serverNow(), presence.serverNow());
         }
       },
-      onWelcome: ({ id, players }) => {
+      onWelcome: ({ id, name: roomName, players }) => {
         roster.clear();
         for (const p of players) roster.set(p.id, p);
         toStore();
+        // the room may have numbered us, or used the account's name: the HUD follows
+        if (roomName !== useGame.getState().name) useGame.getState().setName(roomName);
         useGame.getState().setConnection("online", id);
         useGame.getState().setSender((text) => presence.sendChat(text));
         engine.setOthers(others(), presence.serverNow(), presence.serverNow());

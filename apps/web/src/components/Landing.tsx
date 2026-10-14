@@ -5,17 +5,43 @@ import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js"
 import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { DEFAULT_LOOK, LOOK_NAMES, lookUrl, type Look } from "@engine/actors/looks";
+import type { Look as WireLook } from "@gamlastan/protocol";
 import { useGame } from "@/store/game";
+import { useAuth } from "@/store/auth";
 
 /**
  * The door to the town: a name, a figure to walk as, and a button. The figure
  * turns slowly on one small canvas of its own — the engine makes its own WebGL
  * context the moment this unmounts, so everything here is let go on the way out.
+ *
+ * Under the name sits the account: a folded "Keep this name" that asks for an
+ * e-mail and sends a magic link; the link comes back here as `?token=`, which
+ * is traded for a session on mount and wiped from the URL. Signed in, the name
+ * field is the account's and locked.
  */
 const NAME_KEY = "gamlastan.name";
 const LOOK_KEY = "gamlastan.look";
 const NAME_MIN = 2;
 const NAME_MAX = 20;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** what the server's error words mean to the player */
+const ERRORS: Record<string, string> = {
+  "name-taken": "That name belongs to another account. Pick another, or use the address it was kept with.",
+  rate: "Too many links for now. Try again in an hour.",
+  "bad-email": "That does not look like an e-mail address.",
+  "bad-link": "That link has been used or has expired. Ask for a new one.",
+  "mail-failed": "The mail could not be sent. Try again in a moment.",
+  network: "The server could not be reached.",
+};
+
+/** `?token=…` or `#token=…`, as the magic link brings it; null when the URL has none */
+function tokenFromUrl(): string | null {
+  const search = new URLSearchParams(window.location.search).get("token");
+  if (search) return search;
+  const hash = window.location.hash.replace(/^#/, "");
+  return new URLSearchParams(hash).get("token");
+}
 
 /** what the picker calls each file */
 const LABELS: Record<Look, string> = { remy: "Remy", eve: "Eve", ch02: "Stina", ch04: "Erik", ch09: "Maja", walker: "Walker" };
@@ -53,6 +79,11 @@ export function Landing() {
   const stage = useRef<Stage | null>(null);
   const [noGl, setNoGl] = useState(false);
 
+  const auth = useAuth();
+  const signedIn = auth.status === "signed-in" && auth.user !== null;
+  const [keepOpen, setKeepOpen] = useState(false);
+  const [email, setEmail] = useState("");
+
   // what was chosen last time
   useEffect(() => {
     const n = remembered(NAME_KEY);
@@ -60,6 +91,24 @@ export function Landing() {
     const l = remembered(LOOK_KEY);
     if (isLook(l)) setLookState(l);
   }, []);
+
+  // a magic link landed here: trade its token for a session and take it off the URL; otherwise ask about the stored one
+  useEffect(() => {
+    const token = tokenFromUrl();
+    if (token) {
+      window.history.replaceState(null, "", window.location.pathname);
+      void useAuth.getState().verify(token);
+    } else void useAuth.getState().check();
+  }, []);
+
+  // signed in, the name is the account's
+  useEffect(() => {
+    if (signedIn && auth.user) {
+      setNameText(auth.user.name);
+      remember(NAME_KEY, auth.user.name);
+      setKeepOpen(false);
+    }
+  }, [signedIn, auth.user]);
 
   // the turntable lives as long as the page does; a browser without WebGL gets a note instead of a figure
   useEffect(() => {
@@ -102,8 +151,8 @@ export function Landing() {
     };
   }, [look]);
 
-  const clean = name.trim().replace(/\s+/g, " ");
-  const ready = clean.length >= NAME_MIN && clean.length <= NAME_MAX;
+  const clean = signedIn && auth.user ? auth.user.name : name.trim().replace(/\s+/g, " ");
+  const ready = clean.length >= NAME_MIN && clean.length <= NAME_MAX && auth.status !== "checking";
 
   const walkIn = useCallback(() => {
     if (!ready) return;
@@ -117,6 +166,14 @@ export function Landing() {
   const pick = (l: Look) => {
     setLookState(l);
     remember(LOOK_KEY, l);
+  };
+
+  const emailClean = email.trim();
+  const canSend = ready && EMAIL_RE.test(emailClean) && !auth.sending;
+  const sendLink = () => {
+    if (!canSend) return;
+    remember(NAME_KEY, clean);
+    void auth.signIn(emailClean, clean, look as WireLook);
   };
 
   return (
@@ -156,9 +213,80 @@ export function Landing() {
             spellCheck={false}
             maxLength={NAME_MAX}
             placeholder="2 to 20 letters"
-            value={name}
-            onChange={(e) => setNameText(e.target.value)}
+            value={signedIn && auth.user ? auth.user.name : name}
+            readOnly={signedIn}
+            aria-describedby="landing-account"
+            onChange={(e) => {
+              if (signedIn) return;
+              setNameText(e.target.value);
+              if (auth.pendingEmail || auth.error) auth.dismiss();
+            }}
           />
+          <div id="landing-account" className="landing-account">
+            {signedIn && auth.user && (
+              <p>
+                Signed in as <b>{auth.user.name}</b> ·{" "}
+                <button type="button" className="landing-link" onClick={() => void auth.signOut()}>
+                  sign out
+                </button>
+              </p>
+            )}
+            {auth.status === "checking" && <p>Checking who you are…</p>}
+            {auth.status === "guest" && !keepOpen && !auth.pendingEmail && (
+              <p>
+                <button type="button" className="landing-link" onClick={() => setKeepOpen(true)}>
+                  Keep this name
+                </button>
+                {auth.error && (
+                  <>
+                    {" "}
+                    <span className="landing-account-error">{ERRORS[auth.error] ?? "Something went wrong."}</span>
+                  </>
+                )}
+              </p>
+            )}
+            {auth.status === "guest" && keepOpen && !auth.pendingEmail && (
+              <>
+                <p>Get a link by mail and the name <b>{clean || "you pick"}</b> is yours on every visit.</p>
+                <div className="landing-account-form">
+                  <input
+                    type="email"
+                    autoComplete="email"
+                    spellCheck={false}
+                    placeholder="your@email.se"
+                    aria-label="Your e-mail"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        sendLink();
+                      }
+                    }}
+                  />
+                  <button type="button" disabled={!canSend} onClick={sendLink}>
+                    {auth.sending ? "Sending…" : "Send me a link"}
+                  </button>
+                </div>
+                {auth.error && <p className="landing-account-error">{ERRORS[auth.error] ?? "Something went wrong."}</p>}
+              </>
+            )}
+            {auth.status === "guest" && auth.pendingEmail && (
+              <>
+                <p>
+                  Check your mail at <b>{auth.pendingEmail}</b>: the link signs you in here and keeps the name <b>{clean}</b>.{" "}
+                  <button type="button" className="landing-link" onClick={() => auth.dismiss()}>
+                    never mind
+                  </button>
+                </p>
+                {auth.devLink && (
+                  <p className="landing-account-dev">
+                    Development: <a href={auth.devLink}>open the link</a>
+                  </p>
+                )}
+              </>
+            )}
+          </div>
           <button type="submit" className="landing-go" disabled={!ready}>
             Walk in
           </button>

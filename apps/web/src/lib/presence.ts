@@ -29,7 +29,10 @@ export interface PresenceOptions {
   url?: string;
   name: string;
   look: Look;
-  onWelcome(w: { id: string; players: PlayerState[]; spawn: { x: number; z: number } }): void;
+  /** a session from /auth/verify: the server then names the player after the account */
+  token?: string;
+  /** `name` is what the room calls this player: the one sent, numbered, or the account's */
+  onWelcome(w: { id: string; name: string; account: boolean; players: PlayerState[]; spawn: { x: number; z: number } }): void;
   /** the whole roster, after someone joined or left */
   onPlayers(players: PlayerState[]): void;
   onSnapshot(players: SnapshotPlayer[], at: number): void;
@@ -111,7 +114,7 @@ export function connectPresence(o: PresenceOptions): Presence {
     ws = socket;
     socket.onopen = () => {
       if (socket !== ws) return;
-      socket.send(encode({ t: "join", name: o.name, look: o.look }));
+      socket.send(encode(o.token ? { t: "join", name: o.name, look: o.look, token: o.token } : { t: "join", name: o.name, look: o.look }));
     };
     socket.onmessage = (e) => {
       if (socket !== ws || typeof e.data !== "string") return;
@@ -126,7 +129,7 @@ export function connectPresence(o: PresenceOptions): Presence {
           pinger = setInterval(ping, LIMITS.heartbeatMs);
           ping();
           status("online");
-          o.onWelcome({ id: msg.id, players: msg.players, spawn: msg.spawn });
+          o.onWelcome({ id: msg.id, name: msg.name, account: msg.account, players: msg.players, spawn: msg.spawn });
           break;
         case "joined":
           players.set(msg.player.id, msg.player);

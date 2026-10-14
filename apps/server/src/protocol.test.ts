@@ -25,6 +25,10 @@ test("decode accepts well-formed messages and rejects the rest", () => {
     facing: 0.5,
     anim: "walk",
   });
+  // the emotes posed by hand on the client (wave, sit) travel as anims like the clips do
+  for (const anim of ["idle", "walk", "run", "jump", "dance", "wave", "sit"]) {
+    assert.equal((decode(`{"t":"state","x":0,"y":0,"z":0,"facing":0,"anim":"${anim}"}`) as { anim?: string } | null)?.anim, anim);
+  }
   assert.deepEqual(decode('{"t":"chat","text":"hi"}'), { t: "chat", text: "hi" });
   assert.deepEqual(decode('{"t":"ping","at":5}'), { t: "ping", at: 5 });
   assert.deepEqual(decode('{"t":"left","id":"abc"}'), { t: "left", id: "abc" });
@@ -53,4 +57,16 @@ test("decode accepts well-formed messages and rejects the rest", () => {
   // Unknown extra fields are dropped, not forwarded.
   const extra = decode('{"t":"ping","at":1,"evil":"x"}') as Record<string, unknown>;
   assert.equal("evil" in extra, false);
+});
+
+test("decode keeps a join token and welcome's name and account", () => {
+  assert.deepEqual(decode('{"t":"join","name":"Anna","look":"remy","token":"abc"}'), { t: "join", name: "Anna", look: "remy", token: "abc" });
+  assert.equal(decode('{"t":"join","name":"Anna","look":"remy","token":5}'), null);
+  const welcome = '{"t":"welcome","id":"a","name":"Anna 2","account":true,"players":[],"serverTime":1,"spawn":{"x":0,"z":0}}';
+  assert.deepEqual(decode(welcome), { t: "welcome", id: "a", name: "Anna 2", account: true, players: [], serverTime: 1, spawn: { x: 0, z: 0 } });
+  assert.equal(decode('{"t":"welcome","id":"a","players":[],"serverTime":1,"spawn":{"x":0,"z":0}}'), null);
+  // a player without the account flag is not a PlayerState
+  const joined = (account: string) => `{"t":"joined","player":{"id":"a","name":"Anna","look":"remy","x":0,"y":0,"z":0,"facing":0,"anim":"idle"${account}}}`;
+  assert.notEqual(decode(joined(',"account":false')), null);
+  assert.equal(decode(joined("")), null);
 });

@@ -243,3 +243,39 @@ test("leave broadcasts left to the others and frees the name", () => {
   assert.equal(joinOk(room, "Anna").player.name, "Anna");
   assert.equal(room.tick().players.length, 2);
 });
+
+test("a registered name is numbered for guests and kept for its account; welcome and joined say which", () => {
+  const owned = new Set(["anna", "anna 2"]);
+  const room = new Room("test", { nameOwned: (n) => owned.has(n.toLowerCase()) });
+
+  // a guest asking for a registered name is pushed past every registered variant
+  const guest = joinOk(room, "Anna");
+  assert.equal(guest.player.name, "Anna 3");
+  assert.equal(guest.player.account, false);
+  const gw = guest.conn.of("welcome")[0]!;
+  assert.equal(gw.name, "Anna 3");
+  assert.equal(gw.account, false);
+
+  // the account itself wears the name, and everyone hears it is an account
+  const conn = new FakeConn();
+  const res = room.join(conn, "Anna", "eve", { account: true });
+  assert.equal(res.ok, true);
+  if (!res.ok) throw new Error("unreachable");
+  assert.equal(res.player.name, "Anna");
+  assert.equal(res.player.account, true);
+  assert.deepEqual(conn.of("welcome")[0]!.name, "Anna");
+  assert.equal(conn.of("welcome")[0]!.account, true);
+  const joined = guest.conn.of("joined")[0]!;
+  assert.equal(joined.player.name, "Anna");
+  assert.equal(joined.player.account, true);
+
+  // the same account twice (two tabs) is numbered against those present only
+  const conn2 = new FakeConn();
+  const res2 = room.join(conn2, "Anna", "eve", { account: true });
+  if (!res2.ok) throw new Error("unreachable");
+  assert.equal(res2.player.name, "Anna 2");
+  assert.equal(res2.player.account, true);
+
+  // an unregistered name is untouched
+  assert.equal(joinOk(room, "Erik").player.name, "Erik");
+});

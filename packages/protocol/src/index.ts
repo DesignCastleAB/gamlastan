@@ -16,11 +16,14 @@ export interface PlayerState {
   z: number;
   facing: number;
   anim: Anim;
+  /** signed in: the name is the account's own, and no guest may wear it */
+  account: boolean;
 }
 
 // client -> server
 export type ClientMsg =
-  | { t: "join"; name: string; look: Look }
+  /** `token` is a session from /auth/verify; with it the account's name replaces `name` */
+  | { t: "join"; name: string; look: Look; token?: string }
   | { t: "state"; x: number; y: number; z: number; facing: number; anim: Anim }
   | { t: "chat"; text: string }
   | { t: "ping"; at: number };
@@ -31,7 +34,8 @@ export type ErrorReason = "full" | "bad-name" | "bad-look" | "bad-message" | "ra
 
 // server -> client
 export type ServerMsg =
-  | { t: "welcome"; id: string; players: PlayerState[]; serverTime: number; spawn: { x: number; z: number } }
+  /** `name` is what the room calls you (numbered or the account's), `account` whether a session was honoured */
+  | { t: "welcome"; id: string; name: string; account: boolean; players: PlayerState[]; serverTime: number; spawn: { x: number; z: number } }
   | { t: "joined"; player: PlayerState }
   | { t: "left"; id: string }
   | { t: "snapshot"; at: number; players: SnapshotPlayer[] }
@@ -111,7 +115,8 @@ function isPlayerState(v: unknown): v is PlayerState {
     isNum(v.y) &&
     isNum(v.z) &&
     isNum(v.facing) &&
-    isAnim(v.anim)
+    isAnim(v.anim) &&
+    typeof v.account === "boolean"
   );
 }
 
@@ -127,7 +132,9 @@ export function validate(v: unknown): ClientMsg | ServerMsg | null {
   switch (v.t) {
     // client -> server
     case "join":
-      return isStr(v.name) && isLook(v.look) ? { t: "join", name: v.name, look: v.look } : null;
+      if (!isStr(v.name) || !isLook(v.look)) return null;
+      if (v.token !== undefined && !isStr(v.token)) return null;
+      return isStr(v.token) ? { t: "join", name: v.name, look: v.look, token: v.token } : { t: "join", name: v.name, look: v.look };
     case "state":
       return isNum(v.x) && isNum(v.y) && isNum(v.z) && isNum(v.facing) && isAnim(v.anim)
         ? { t: "state", x: v.x, y: v.y, z: v.z, facing: v.facing, anim: v.anim }
@@ -144,6 +151,8 @@ export function validate(v: unknown): ClientMsg | ServerMsg | null {
     // server -> client
     case "welcome":
       return isStr(v.id) &&
+        isStr(v.name) &&
+        typeof v.account === "boolean" &&
         Array.isArray(v.players) &&
         v.players.every(isPlayerState) &&
         isNum(v.serverTime) &&
@@ -153,6 +162,8 @@ export function validate(v: unknown): ClientMsg | ServerMsg | null {
         ? {
             t: "welcome",
             id: v.id,
+            name: v.name,
+            account: v.account,
             players: v.players,
             serverTime: v.serverTime,
             spawn: { x: v.spawn.x, z: v.spawn.z },

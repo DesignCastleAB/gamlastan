@@ -1,6 +1,7 @@
 # Presence server for Gamla Stan. Build from the workspace root:
 #   docker build -f apps/server/Dockerfile -t gamlastan-server .
-#   docker run -p 4100:4100 gamlastan-server
+#   docker run -p 4100:4100 -v gamlastan-data:/data gamlastan-server
+# The SQLite file (accounts, sessions) lives in /data: mount a volume or it goes with the container.
 FROM node:22-alpine
 
 WORKDIR /app
@@ -22,6 +23,10 @@ COPY apps/server apps/server
 
 ENV NODE_ENV=production
 ENV PORT=4100
+ENV DATA_DIR=/data
+RUN mkdir -p /data && chown node:node /data
+VOLUME /data
+USER node
 EXPOSE 4100
 
 CMD ["pnpm", "--filter", "server", "start"]

@@ -40,6 +40,16 @@ export interface RoomOptions {
   random?: () => number;
   /** Called once per join/leave with a human-readable line. */
   log?: (line: string) => void;
+  /**
+   * True when an account owns this name (case-insensitively): a guest asking
+   * for it is numbered instead, so nobody walks around as someone registered.
+   */
+  nameOwned?: (name: string) => boolean;
+}
+
+export interface JoinOptions {
+  /** the name is an account's own, verified by the caller: it is never given to a guest */
+  account?: boolean;
 }
 
 interface Entry {
@@ -62,12 +72,14 @@ export class Room {
   private readonly now: () => number;
   private readonly random: () => number;
   private readonly log: (line: string) => void;
+  private readonly nameOwned: (name: string) => boolean;
 
   constructor(name: string, opts: RoomOptions = {}) {
     this.name = name;
     this.now = opts.now ?? Date.now;
     this.random = opts.random ?? Math.random;
     this.log = opts.log ?? (() => {});
+    this.nameOwned = opts.nameOwned ?? (() => false);
   }
 
   get size(): number {
@@ -90,18 +102,24 @@ export class Room {
    * Admit a connection. On success the conn receives `welcome` and everyone else
    * receives `joined`. On failure the conn receives `error` and nothing is broadcast;
    * the caller decides whether to close it.
+   *
+   * A guest's name is numbered when someone present has it or an account owns
+   * it; an account's name (`opts.account`) is numbered only against those
+   * present, which is the same account in a second tab, or a guest who took
+   * the name before it was registered.
    */
-  join(conn: Conn, rawName: string, look: string): JoinResult {
+  join(conn: Conn, rawName: string, look: string, opts: JoinOptions = {}): JoinResult {
     if (this.players.size >= LIMITS.roomCap) return this.reject(conn, "full");
     const base = sanitizeName(rawName);
     if (base === null) return this.reject(conn, "bad-name");
     if (!isLook(look)) return this.reject(conn, "bad-look");
+    const account = opts.account === true;
 
-    const name = this.uniqueName(base);
+    const name = this.uniqueName(base, account);
     const id = this.newId();
     const spawn = this.spawnPoint();
     const at = this.now();
-    const state: PlayerState = { id, name, look: look as Look, x: spawn.x, y: 0, z: spawn.z, facing: 0, anim: "idle" };
+    const state: PlayerState = { id, name, look: look as Look, x: spawn.x, y: 0, z: spawn.z, facing: 0, anim: "idle", account };
 
     const others = this.list();
     this.players.set(id, {
@@ -115,9 +133,9 @@ export class Room {
       chatTimes: [],
     });
 
-    conn.send({ t: "welcome", id, players: others, serverTime: at, spawn });
+    conn.send({ t: "welcome", id, name, account, players: others, serverTime: at, spawn });
     this.broadcast({ t: "joined", player: { ...state } }, id);
-    this.log(`[${this.name}] ${name} joined (${this.players.size} online)`);
+    this.log(`[${this.name}] ${name} joined${account ? " (account)" : ""} (${this.players.size} online)`);
     return { ok: true, player: { ...state }, spawn };
   }
 
@@ -220,14 +238,15 @@ export class Room {
     return { ok: false, reason };
   }
 
-  private uniqueName(base: string): string {
-    const taken = new Set([...this.players.values()].map((e) => e.state.name.toLowerCase()));
-    if (!taken.has(base.toLowerCase())) return base;
+  private uniqueName(base: string, account: boolean): string {
+    const present = new Set([...this.players.values()].map((e) => e.state.name.toLowerCase()));
+    const taken = (candidate: string) => present.has(candidate.toLowerCase()) || (!account && this.nameOwned(candidate));
+    if (!taken(base)) return base;
     for (let n = 2; ; n++) {
       const suffix = ` ${n}`;
       const stem = base.slice(0, LIMITS.nameMax - suffix.length).trimEnd();
       const candidate = `${stem}${suffix}`;
-      if (!taken.has(candidate.toLowerCase())) return candidate;
+      if (!taken(candidate)) return candidate;
     }
   }
 

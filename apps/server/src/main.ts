@@ -6,14 +6,26 @@ import { pathToFileURL } from "node:url";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import { LIMITS, decode, encode, type ServerMsg } from "@gamlastan/protocol";
 import { Room, type Conn } from "./room.js";
+import { openDb, type Db } from "./db.js";
+import { createAuth, mailFromEnv, type Auth, type MailTransport } from "./auth/index.js";
 
 export interface ServerOptions {
   port?: number;
-  /** Allowed Origin headers; empty/undefined means any. */
+  /** Allowed Origin headers (sockets and /auth CORS); empty/undefined means any. */
   origins?: string[];
   /** Milliseconds a fresh socket may wait before sending `join`. */
   joinTimeoutMs?: number;
   log?: (line: string) => void;
+  /** SQLite file; `":memory:"` for tests. Default: `DATA_DIR/gamlastan.sqlite`. */
+  dbPath?: string;
+  /** How magic links go out; default from the environment (see auth/mail.ts). */
+  mail?: MailTransport;
+  /** Hand magic links back in the /auth/magic response (development). */
+  devLinks?: boolean;
+  /** Where magic links point; default `CLIENT_ORIGIN` or http://localhost:3200. */
+  clientOrigin?: string;
+  /** Clock for the auth tables' expiries; injectable for tests. */
+  now?: () => number;
 }
 
 export interface RunningServer {
@@ -21,6 +33,8 @@ export interface RunningServer {
   http: Server;
   wss: WebSocketServer;
   rooms: Map<string, Room>;
+  db: Db;
+  auth: Auth;
   close(): Promise<void>;
 }
 
@@ -47,12 +61,25 @@ export function startServer(opts: ServerOptions = {}): Promise<RunningServer> {
   const joinTimeoutMs = opts.joinTimeoutMs ?? 5000;
   const startedAt = Date.now();
 
+  const db = openDb(opts.dbPath);
+  const fromEnv = opts.mail ? null : mailFromEnv(process.env, log);
+  const auth = createAuth({
+    db,
+    mail: opts.mail ?? fromEnv!.mail,
+    devLinks: opts.devLinks ?? fromEnv?.devLinks ?? false,
+    clientOrigin: opts.clientOrigin ?? process.env.CLIENT_ORIGIN,
+    origins,
+    log,
+    now: opts.now,
+  });
+
   const rooms = new Map<string, Room>();
-  rooms.set(DEFAULT_ROOM, new Room(DEFAULT_ROOM, { log }));
+  rooms.set(DEFAULT_ROOM, new Room(DEFAULT_ROOM, { log, nameOwned: (name) => auth.nameOwned(name) }));
 
   const playersOnline = () => [...rooms.values()].reduce((n, r) => n + r.size, 0);
 
   const http = createHttpServer((req, res) => {
+    if (auth.handle(req, res)) return;
     if (req.method === "GET" && (req.url === "/health" || req.url?.startsWith("/health?"))) {
       const body = JSON.stringify({
         ok: true,
@@ -119,7 +146,10 @@ export function startServer(opts: ServerOptions = {}): Promise<RunningServer> {
           ws.close(4001, "join first");
           return;
         }
-        const result = room.join(conn, msg.name, msg.look);
+        // A session token makes this an account: its own name, whatever was typed, and its look remembered.
+        const user = msg.token ? auth.userBySession(msg.token) : null;
+        const result = user ? room.join(conn, user.name, msg.look, { account: true }) : room.join(conn, msg.name, msg.look);
+        if (result.ok && user && user.look !== msg.look) auth.setLook(user.id, msg.look);
         if (!result.ok) {
           ws.close(4002, result.reason);
           return;
@@ -185,18 +215,29 @@ export function startServer(opts: ServerOptions = {}): Promise<RunningServer> {
       http.off("error", reject);
       const addr = http.address();
       const port = typeof addr === "object" && addr ? addr.port : 0;
-      log(`[server] listening on :${port}` + (origins.length ? ` (origins: ${origins.join(", ")})` : ""));
+      log(
+        `[server] listening on :${port}` +
+          (origins.length ? ` (origins: ${origins.join(", ")})` : "") +
+          ` (db: ${opts.dbPath ?? "default"}, mail: ${opts.mail?.kind ?? fromEnv?.mail.kind})`,
+      );
       resolve({
         port,
         http,
         wss,
         rooms,
+        db,
+        auth,
         close: () =>
           new Promise<void>((done) => {
             clearInterval(heartbeat);
             clearInterval(ticker);
             for (const s of sessions) s.ws.terminate();
-            wss.close(() => http.close(() => done()));
+            wss.close(() =>
+              http.close(() => {
+                db.close();
+                done();
+              }),
+            );
           }),
       });
     });

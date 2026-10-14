@@ -15,7 +15,8 @@ import { Clouds } from "./render/clouds";
 import { Weather, type WeatherKind } from "./render/weather";
 import { world as worldUniforms } from "./render/uniforms";
 import { OsmCity, type CityData } from "./city/osm-city";
-import { Walker, type WalkerInfo } from "./actors/walker";
+import { Walker, type Clip, type WalkerInfo } from "./actors/walker";
+import { Others, type OtherPlayer } from "./actors/others";
 import { Car, CAR_CREDIT, REACH, type CarInfo } from "./actors/car";
 import { CityPhysics, loadRapier } from "./physics/city-physics";
 import { addFurnitureColliders } from "./physics/furniture";
@@ -91,7 +92,28 @@ export interface Engine {
   readonly car: (CarInfo & { press(code: string, down: boolean): void; teleport(x: number, z: number, heading?: number): void; groundAt(x: number, z: number, from?: number): number | null }) | null;
   /** Credits owed on screen for what is in the scene now (the car's model). */
   credits(): string[];
+  /**
+   * The player as the room should see them: where they stand (at the wheel, where the
+   * car is), which way they face and what they are doing. Null before the walker is in.
+   */
+  self(): PlayerPose | null;
+  /** the other players (actors/others.ts): the room as of server time `at` */
+  setOthers(players: OtherPlayer[], at: number, serverNow?: number): void;
+  /** what another player said, over their head */
+  sayOther(id: string, text: string): void;
+  /** the chat box has the keyboard: the walker lets every key go by while this is on */
+  setTyping(typing: boolean): void;
+  /** the other players, for the probes */
+  readonly others: { count(): number; list(): ReturnType<Others["list"]> };
   dispose(): void;
+}
+
+export interface PlayerPose {
+  x: number;
+  y: number;
+  z: number;
+  facing: number;
+  anim: Clip;
 }
 
 export interface EngineOptions {
@@ -205,6 +227,8 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
   const limitShadow = (at: THREE.Object3D, reach: number, casters: THREE.Object3D[]) => shadows.limit(at, reach, casters);
   const walker = new Walker({ scene, camera, canvas, renderer, data, prepare, physics: cityPhysics, limitShadow, model: opts.model, name: opts.name });
   // and a car to drive, if the engine was given one: E beside it gets in, C from the map (or `?drive=1`) goes straight to it
+  // and everyone else in the room, as the presence server reports them (actors/others.ts)
+  const others = new Others({ scene, camera, renderer, data, prepare, limitShadow });
   const car = opts.car ? new Car({ model: opts.car, scene, camera, canvas, renderer, prepare, physics: cityPhysics, limitShadow, soft: softGround(data) }) : null;
   const ORBIT_NEAR = camera.near;
   /** on foot or at the wheel: near enough for a camera backed against a wall, far enough to keep depth precision */
@@ -473,6 +497,7 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
     for (const s of systems) s.update(dt);
     unglide();
     if (walker.active) walker.update(dt);
+    others.update(dt);
     // the car steps the physics itself while driven; parked, it only keeps its lamps and pose
     car?.update(dt);
     glideOver(dt);
@@ -555,6 +580,29 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
     credits() {
       return car?.loaded ? [CAR_CREDIT] : [];
     },
+    self() {
+      if (car?.active) {
+        const { position, heading } = car.info;
+        const [x, y, z] = position;
+        // at the wheel: the car's seat, idling (a seated clip comes later)
+        return { x, y, z, facing: heading, anim: "idle" };
+      }
+      const info = walker.info;
+      // not yet in the world: nothing to report until the figure has stood somewhere
+      if (!info.figureHeight) return null;
+      const [x, y, z] = info.position;
+      return { x, y, z, facing: info.facing, anim: info.anim };
+    },
+    setOthers(players, at, serverNow) {
+      others.set(players, at, serverNow);
+    },
+    sayOther(id, text) {
+      others.say(id, text);
+    },
+    setTyping(typing) {
+      walker.setTyping(typing);
+    },
+    others,
     get walker() {
       return Object.assign(walker.info, { look: (yaw: number, pitch?: number) => walker.look(yaw, pitch), teleport: (x: number, z: number) => walker.teleport(x, z) });
     },
@@ -570,6 +618,7 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
       canvas.removeEventListener("wheel", endFlight);
       window.removeEventListener("keydown", onKey);
       walker.dispose();
+      others.dispose();
       car?.dispose();
       // the shared physics world, once whoever was building it has finished
       void physics?.then((p) => p.dispose());

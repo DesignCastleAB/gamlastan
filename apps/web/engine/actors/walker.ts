@@ -1,6 +1,6 @@
 import type RAPIER_NS from "@dimforge/rapier3d-compat";
 import * as THREE from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import type { CityData } from "../city/osm-city";
@@ -135,7 +135,7 @@ const LOOK_SPEED = 0.0028;
 /** Stortorget's middle, the city's origin (city/osm-city.ts); set down on its ground at the first stand */
 const SPAWN = new THREE.Vector3(2, 0, 4);
 
-type Clip = "idle" | "walk" | "run" | "jump" | "dance";
+export type Clip = "idle" | "walk" | "run" | "jump" | "dance";
 type State = "off" | "loading" | "on";
 
 export interface WalkerInfo {
@@ -310,11 +310,10 @@ export class Walker {
 
   private async load() {
     const t0 = performance.now();
-    const ktx2 = new KTX2Loader().setTranscoderPath("/basis/").detectSupport(this.o.renderer);
-    const loader = new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
+    const loader = figureLoader(this.o.renderer);
     const shared = this.o.physics;
-    const [physics, gltf] = await Promise.all([shared ? shared() : loadRapier().then((R) => new CityPhysics(R, this.o.data)), loader.loadAsync(this.model)]);
-    ktx2.dispose();
+    const [physics, gltf] = await Promise.all([shared ? shared() : loadRapier().then((R) => new CityPhysics(R, this.o.data)), loader.load(this.model)]);
+    loader.dispose();
     // the engine went away while this loaded (the dev double mount does it)
     if (this.disposed) {
       if (!shared) physics.dispose();
@@ -352,126 +351,22 @@ export class Walker {
 
   /** Dress the Mixamo figure for this renderer and set its clips up. */
   private figure(scene: THREE.Object3D, clips: THREE.AnimationClip[]) {
-    const seen = new Set<THREE.Material>();
-    const casters: THREE.Object3D[] = [];
-    scene.traverse((obj) => {
-      const mesh = obj as THREE.SkinnedMesh;
-      if (!mesh.isMesh) return;
-      // eyelashes throw no shadow anyone could see
-      mesh.castShadow = !/eyelash/i.test(mesh.name);
-      if (mesh.castShadow) casters.push(mesh);
-      mesh.receiveShadow = true;
-      // one figure, always near the camera: culling a skinned mesh by its bind-pose bounds only ever gets it wrong
-      mesh.frustumCulled = false;
-      const mat = mesh.material as THREE.MeshStandardMaterial;
-      if (seen.has(mat)) return;
-      seen.add(mat);
-      // Mixamo exports everything blended, double-sided and half metal: a person is cloth and skin, drawn opaque
-      mat.transparent = false;
-      mat.depthWrite = true;
-      // faded by a hash of its opacity when the camera comes too close (`follow`): opaque at 1, no blending ever
-      mat.alphaHash = true;
-      this.mats.push(mat);
-      mat.metalness = 0;
-      mat.metalnessMap = null;
-      if (mat.name.includes("hair")) {
-        mat.alphaTest = 0.5;
-        mat.side = THREE.DoubleSide;
-      } else mat.side = THREE.FrontSide;
-      mat.needsUpdate = true;
-      this.o.prepare(mat);
-    });
+    const { casters, height } = dressFigure(scene, this.o.prepare, this.mats);
     this.root.add(scene);
     // the figure and its shadow, into the cascades it can be seen in: the nearest, as a rule
     this.unlimit = this.o.limitShadow?.(this.root, 6, casters) ?? null;
-    this.figureHeight = new THREE.Box3().setFromObject(scene).getSize(new THREE.Vector3()).y;
+    this.figureHeight = height;
 
     this.mixer = new THREE.AnimationMixer(scene);
-    // the rig's bones by their Mixamo names, whatever prefix this export gave them (`mixamorig12Hips`, `mixamorig1:Hips`…)
-    const bone = (name: string) => {
-      let found: THREE.Object3D | undefined;
-      scene.traverse((o) => {
-        if (!found && o.name.endsWith(name)) found = o;
-      });
-      return found;
-    };
-    const hips = bone("Hips");
-    if (hips) {
-      const metres = hipsInMetres(clips, hips.position);
-      for (const clip of clips) fixHips(clip, hips.position, clip.name === "jump", metres);
-    }
-    // A figure may come without a walk or a jump: the run stands in for the walk — slowed to the walking
-    // pace by the shared phase, so the feet still keep to the ground — and a stride of the run, held, for
-    // the flight.
-    const byName = new Map(clips.map((c) => [c.name, c]));
-    const run = byName.get("run");
-    if (run && !byName.has("walk")) byName.set("walk", Object.assign(run.clone(), { name: "walk" }));
-    this.heldJump = !byName.has("jump") && !!run;
-    if (run && this.heldJump) byName.set("jump", Object.assign(run.clone(), { name: "jump" }));
-    for (const [n, clip] of byName) {
-      const name = n as Clip;
-      if (!(name in this.weights)) continue;
-      const a = this.mixer.clipAction(clip);
-      a.play();
-      a.setEffectiveWeight(name === "idle" ? 1 : 0);
-      // the locomotion and the jump are posed by hand (their `time` set every frame), not run by the mixer's
-      // clock; the idle and the dance play on their own
-      if (name !== "idle" && name !== "dance") a.timeScale = 0;
-      this.actions.set(name, a);
-    }
+    const { byName, heldJump } = figureClips(scene, clips);
+    this.heldJump = heldJump;
+    for (const [name, clip] of byName) this.actions.set(name, playClip(this.mixer, name, clip));
 
-    this.calibrate(scene, [bone("LeftToeBase") ?? bone("LeftFoot"), bone("RightToeBase") ?? bone("RightFoot")]);
-    this.nameTag();
-  }
-
-  /**
-   * Measure each clip on the figure itself: how low its feet reach (they should
-   * touch y = 0 — a figure whose hips are in the wrong units floats or sinks),
-   * and, for the walk and the run, the ground speed the clip was made at: a
-   * planted foot slides back under the hips at exactly that speed. Sampled at
-   * 90 poses a cycle, the speed is the median of the foot's backward speed
-   * over the frames it is within 3 cm of its lowest.
-   */
-  private calibrate(scene: THREE.Object3D, feet: (THREE.Object3D | undefined)[]) {
-    const mixer = this.mixer!;
-    const v = new THREE.Vector3();
-    const N = 90;
-    for (const [name, a] of this.actions) {
-      const d = a.getClip().duration;
-      for (const [other, b] of this.actions) b.setEffectiveWeight(other === name ? 1 : 0);
-      const track: { y: number; z: number }[][] = feet.map(() => []);
-      let low = Infinity;
-      for (let i = 0; i < N; i++) {
-        a.time = (i / N) * d;
-        mixer.update(0);
-        scene.updateMatrixWorld(true);
-        feet.forEach((f, k) => {
-          if (!f) return;
-          f.getWorldPosition(v);
-          this.root.worldToLocal(v);
-          track[k]!.push({ y: v.y, z: v.z });
-          low = Math.min(low, v.y);
-        });
-      }
-      let speed = 0;
-      if (name === "walk" || name === "run") {
-        const rates: number[] = [];
-        for (const t of track) {
-          if (!t.length) continue;
-          const min = Math.min(...t.map((p) => p.y));
-          for (let i = 1; i < t.length; i++)
-            if (t[i]!.y < min + 0.03 && t[i - 1]!.y < min + 0.03) rates.push(-(t[i]!.z - t[i - 1]!.z) / (d / N));
-        }
-        rates.sort((x, y) => x - y);
-        const m = rates[rates.length >> 1] ?? 0;
-        // a sane gait only: a failed measure keeps the stock figure's speeds
-        if (m > 0.5 && m < 8) speed = m;
-      }
-      this.clips[name] = { speed, feet: low, duration: d };
-    }
+    Object.assign(this.clips, measureClips(scene, this.mixer, this.actions, (v) => this.root.worldToLocal(v)));
     for (const [name, a] of this.actions) a.setEffectiveWeight(this.weights[name]);
     if (this.clips.walk?.speed) this.walkSpeed = this.clips.walk.speed;
     if (this.clips.run?.speed) this.runSpeed = this.clips.run.speed;
+    this.nameTag();
   }
 
   /** each clip as measured on the figure: its ground speed (walk, run) and its feet's lowest point, m */
@@ -772,8 +667,15 @@ export class Walker {
 
   private static readonly HANDLED = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "ShiftLeft", "ShiftRight", "KeyG"]);
 
+  /** the chat box has the keyboard (the engine's `setTyping`): every key is left to it */
+  private typing = false;
+  setTyping(on: boolean) {
+    this.typing = on;
+    if (on) this.keys.clear();
+  }
+
   private readonly onKeyDown = (e: KeyboardEvent) => {
-    if (isTyping(e)) return;
+    if (this.typing || isTyping(e)) return;
     if (!Walker.HANDLED.has(e.code)) return;
     e.preventDefault();
     if (e.code === "Space" && !e.repeat) this.sinceJumpPressed = 0;
@@ -869,6 +771,163 @@ export class Walker {
     if (!this.o.physics) this.physics?.dispose();
   }
 }
+
+
+// ---- shared with the other players (actors/others.ts) ----------------------
+
+/** A glTF loader set up for the figures: KTX2 textures from `/basis/`, meshopt-compressed meshes. */
+export function figureLoader(renderer: THREE.WebGLRenderer): { load(url: string): Promise<GLTF>; dispose(): void } {
+  const ktx2 = new KTX2Loader().setTranscoderPath("/basis/").detectSupport(renderer);
+  const loader = new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
+  return { load: (url) => loader.loadAsync(url), dispose: () => ktx2.dispose() };
+}
+
+/**
+ * Dress a Mixamo figure for this renderer: opaque, front-sided, no metal; its
+ * meshes never frustum-culled and casting shadows (but for the eyelashes).
+ * Every material it touches goes into `mats`. Returns the shadow casters and
+ * the figure's height, top to toe.
+ */
+export function dressFigure(scene: THREE.Object3D, prepare: (m: THREE.Material) => void, mats: THREE.MeshStandardMaterial[]): { casters: THREE.Object3D[]; height: number } {
+  const seen = new Set<THREE.Material>();
+  const casters: THREE.Object3D[] = [];
+  scene.traverse((obj) => {
+    const mesh = obj as THREE.SkinnedMesh;
+    if (!mesh.isMesh) return;
+    // eyelashes throw no shadow anyone could see
+    mesh.castShadow = !/eyelash/i.test(mesh.name);
+    if (mesh.castShadow) casters.push(mesh);
+    mesh.receiveShadow = true;
+    // a figure near the camera: culling a skinned mesh by its bind-pose bounds only ever gets it wrong
+    mesh.frustumCulled = false;
+    const mat = mesh.material as THREE.MeshStandardMaterial;
+    if (seen.has(mat)) return;
+    seen.add(mat);
+    // Mixamo exports everything blended, double-sided and half metal: a person is cloth and skin, drawn opaque
+    mat.transparent = false;
+    mat.depthWrite = true;
+    // faded by a hash of its opacity when the camera comes too close (`follow`): opaque at 1, no blending ever
+    mat.alphaHash = true;
+    mats.push(mat);
+    mat.metalness = 0;
+    mat.metalnessMap = null;
+    if (mat.name.includes("hair")) {
+      mat.alphaTest = 0.5;
+      mat.side = THREE.DoubleSide;
+    } else mat.side = THREE.FrontSide;
+    mat.needsUpdate = true;
+    prepare(mat);
+  });
+  const height = new THREE.Box3().setFromObject(scene).getSize(new THREE.Vector3()).y;
+  return { casters, height };
+}
+
+/** The rig's bone by its Mixamo name, whatever prefix this export gave it (`mixamorig12Hips`, `mixamorig1:Hips`…). */
+export function findBone(scene: THREE.Object3D, name: string): THREE.Object3D | undefined {
+  let found: THREE.Object3D | undefined;
+  scene.traverse((o) => {
+    if (!found && o.name.endsWith(name)) found = o;
+  });
+  return found;
+}
+
+/**
+ * A figure's clips, put right and filled in: the hips in metres (`fixHips`),
+ * the run standing in for a missing walk, and a stride of the run for a
+ * missing jump (`heldJump`). Only the five clips a figure can play are kept.
+ * The clips are changed in place: do it once per file, not per clone.
+ */
+export function figureClips(scene: THREE.Object3D, clips: THREE.AnimationClip[]): { byName: Map<Clip, THREE.AnimationClip>; heldJump: boolean } {
+  const hips = findBone(scene, "Hips");
+  if (hips) {
+    const metres = hipsInMetres(clips, hips.position);
+    for (const clip of clips) fixHips(clip, hips.position, clip.name === "jump", metres);
+  }
+  // A figure may come without a walk or a jump: the run stands in for the walk — slowed to the walking
+  // pace by the shared phase, so the feet still keep to the ground — and a stride of the run, held, for
+  // the flight.
+  const named = new Map(clips.map((c) => [c.name, c]));
+  const run = named.get("run");
+  if (run && !named.has("walk")) named.set("walk", Object.assign(run.clone(), { name: "walk" }));
+  const heldJump = !named.has("jump") && !!run;
+  if (run && heldJump) named.set("jump", Object.assign(run.clone(), { name: "jump" }));
+  const byName = new Map<Clip, THREE.AnimationClip>();
+  for (const [n, clip] of named) if (n in TARGET) byName.set(n as Clip, clip);
+  return { byName, heldJump };
+}
+
+/**
+ * Start a clip on a mixer, weightless but for the idle. The locomotion and the
+ * jump are posed by hand (their `time` set every frame), not run by the
+ * mixer's clock; the idle and the dance play on their own.
+ */
+export function playClip(mixer: THREE.AnimationMixer, name: Clip, clip: THREE.AnimationClip): THREE.AnimationAction {
+  const a = mixer.clipAction(clip);
+  a.play();
+  a.setEffectiveWeight(name === "idle" ? 1 : 0);
+  if (name !== "idle" && name !== "dance") a.timeScale = 0;
+  return a;
+}
+
+export type ClipMeasure = { speed: number; feet: number; duration: number };
+
+/**
+ * Measure each clip on the figure itself: how low its feet reach (they should
+ * touch y = 0 — a figure whose hips are in the wrong units floats or sinks),
+ * and, for the walk and the run, the ground speed the clip was made at: a
+ * planted foot slides back under the hips at exactly that speed. Sampled at
+ * 90 poses a cycle, the speed is the median of the foot's backward speed
+ * over the frames it is within 3 cm of its lowest. `toLocal` takes a world
+ * point into the figure's own frame. The actions' weights are left as the
+ * last clip measured: set them back after.
+ */
+export function measureClips(scene: THREE.Object3D, mixer: THREE.AnimationMixer, actions: Map<Clip, THREE.AnimationAction>, toLocal: (v: THREE.Vector3) => void): Partial<Record<Clip, ClipMeasure>> {
+  const feet = [findBone(scene, "LeftToeBase") ?? findBone(scene, "LeftFoot"), findBone(scene, "RightToeBase") ?? findBone(scene, "RightFoot")];
+  const out: Partial<Record<Clip, ClipMeasure>> = {};
+  const v = new THREE.Vector3();
+  const N = 90;
+  for (const [name, a] of actions) {
+    const d = a.getClip().duration;
+    for (const [other, b] of actions) b.setEffectiveWeight(other === name ? 1 : 0);
+    const track: { y: number; z: number }[][] = feet.map(() => []);
+    let low = Infinity;
+    for (let i = 0; i < N; i++) {
+      a.time = (i / N) * d;
+      mixer.update(0);
+      scene.updateMatrixWorld(true);
+      feet.forEach((f, k) => {
+        if (!f) return;
+        f.getWorldPosition(v);
+        toLocal(v);
+        track[k]!.push({ y: v.y, z: v.z });
+        low = Math.min(low, v.y);
+      });
+    }
+    let speed = 0;
+    if (name === "walk" || name === "run") {
+      const rates: number[] = [];
+      for (const t of track) {
+        if (!t.length) continue;
+        const min = Math.min(...t.map((p) => p.y));
+        for (let i = 1; i < t.length; i++)
+          if (t[i]!.y < min + 0.03 && t[i - 1]!.y < min + 0.03) rates.push(-(t[i]!.z - t[i - 1]!.z) / (d / N));
+      }
+      rates.sort((x, y) => x - y);
+      const m = rates[rates.length >> 1] ?? 0;
+      // a sane gait only: a failed measure keeps the stock figure's speeds
+      if (m > 0.5 && m < 8) speed = m;
+    }
+    out[name] = { speed, feet: low, duration: d };
+  }
+  return out;
+}
+
+/** the stock walker's clip speeds, m/s, for a figure whose own could not be measured (`measureClips`) */
+export const STOCK_CLIP_SPEEDS = { walk: CLIP_WALK_SPEED, run: CLIP_RUN_SPEED };
+/** the walker's gait speeds, m/s: where the walk blends into the run */
+export const GAIT = { walk: WALK_SPEED, run: RUN_SPEED };
+/** the moment of a jump's flight held in the air by a figure of its own (`JUMP_FROM`..`JUMP_TO` of the clip), and of a held run stride */
+export const JUMP_POSE = { from: JUMP_FROM, to: JUMP_TO, heldStride: HELD_STRIDE };
 
 /**
  * Put the hips back where the figure stands.

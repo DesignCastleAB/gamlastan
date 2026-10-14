@@ -4,14 +4,43 @@ import { createEngine, type Engine } from "@engine/index";
 import type { CityData } from "@engine/city/osm-city";
 import { lookUrl } from "@engine/actors/looks";
 import gamlaStanJson from "@world/gamla-stan.json";
-import { useGame } from "@/store/game";
+import type { Look as WireLook, PlayerState } from "@gamlastan/protocol";
+import { useGame, type GameState } from "@/store/game";
 import { perf } from "@/lib/perf";
+import { connectPresence, type PresenceStatus } from "@/lib/presence";
 import { CityMinimap } from "./CityMinimap";
 
 declare global {
   interface Window {
     /** the engine, for the probe and capture scripts */
     __engine?: Engine & { frameMs: () => number };
+    /** the store, for the probe scripts */
+    __game?: typeof useGame;
+  }
+}
+
+/** the walker's state goes to the room this often (the server's tick), and at least every STATE_KEEP_MS even unchanged */
+const STATE_EVERY_MS = 1000 / 15;
+const STATE_KEEP_MS = 500;
+/** a move this small, or a turn this small, is not worth a message */
+const MOVED_M = 0.02;
+const TURNED_RAD = 0.01;
+
+/** the socket's state as the HUD names it (store/game.ts `Connection`) */
+function connectionOf(status: PresenceStatus, attempt: number): GameState["connection"] {
+  switch (status) {
+    case "online":
+      return "online";
+    case "full":
+      return "full";
+    case "bad-name":
+    case "error":
+      return "error";
+    case "closed":
+      return "offline";
+    case "connecting":
+      // the first try is a wait; after a failure the player walks alone while the client keeps trying
+      return attempt === 0 ? "connecting" : "offline";
   }
 }
 
@@ -57,12 +86,104 @@ export function EngineWorld() {
     }, 1000);
 
     window.__engine = Object.assign(engine, { frameMs: () => frameMs });
+    window.__game = useGame;
+
+    // the chat box has the keyboard: the walker must not take WASD as steps
+    engine.setTyping(useGame.getState().typing);
+    const offTyping = useGame.subscribe((s, prev) => {
+      if (s.typing !== prev.typing) engine.setTyping(s.typing);
+    });
+
+    // the room: everyone else in the square, over the presence server (lib/presence.ts)
+    const game = useGame.getState();
+    const roster = new Map<string, PlayerState>();
+    const toStore = () => game.setPlayers([...roster.values()].map((p) => ({ id: p.id, name: p.name, look: p.look })));
+    const presence = connectPresence({
+      name,
+      look: look as WireLook,
+      onStatus: (status, attempt) => {
+        const c = connectionOf(status, attempt);
+        if (c !== "online") {
+          useGame.getState().setConnection(c, c === "connecting" ? useGame.getState().selfId : null);
+          if (c !== "connecting") useGame.getState().setSender(null);
+        }
+        if (c === "offline" || c === "error" || c === "full") {
+          roster.clear();
+          toStore();
+          engine.setOthers([], presence.serverNow(), presence.serverNow());
+        }
+      },
+      onWelcome: ({ id, players }) => {
+        roster.clear();
+        for (const p of players) roster.set(p.id, p);
+        toStore();
+        useGame.getState().setConnection("online", id);
+        useGame.getState().setSender((text) => presence.sendChat(text));
+        engine.setOthers(others(), presence.serverNow(), presence.serverNow());
+      },
+      onPlayers: (players) => {
+        roster.clear();
+        for (const p of players) roster.set(p.id, p);
+        toStore();
+        engine.setOthers(others(), presence.serverNow(), presence.serverNow());
+      },
+      onSnapshot: (players, at) => {
+        const me = presence.id;
+        const out = [];
+        for (const p of players) {
+          if (p.id === me) continue;
+          const known = roster.get(p.id);
+          // someone the join message has not yet announced is drawn once it has
+          if (!known) continue;
+          out.push({ id: p.id, name: known.name, look: known.look, x: p.x, y: p.y, z: p.z, facing: p.f, anim: p.a });
+        }
+        engine.setOthers(out, at, presence.serverNow());
+      },
+      onChat: ({ id, name: who, text, at }) => {
+        const mine = id === presence.id;
+        useGame.getState().addMessage({ id: `${id}-${at}`, playerId: id, name: who, text, at, mine });
+        if (!mine) engine.sayOther(id, text);
+      },
+    });
+    /** the roster as the engine draws it, this player left out */
+    const others = () => {
+      const me = presence.id;
+      const out = [];
+      for (const p of roster.values()) if (p.id !== me) out.push({ id: p.id, name: p.name, look: p.look, x: p.x, y: p.y, z: p.z, facing: p.facing, anim: p.anim });
+      return out;
+    };
+
+    // the walker's own state, fifteen times a second when it has changed, and now and then regardless
+    let sent: { x: number; y: number; z: number; facing: number; anim: string; at: number } | null = null;
+    const stateEvery = window.setInterval(() => {
+      if (!presence.id) return;
+      const s = engine.self();
+      if (!s) return;
+      const now = performance.now();
+      const changed =
+        !sent ||
+        s.anim !== sent.anim ||
+        Math.abs(s.x - sent.x) > MOVED_M ||
+        Math.abs(s.y - sent.y) > MOVED_M ||
+        Math.abs(s.z - sent.z) > MOVED_M ||
+        Math.abs(Math.atan2(Math.sin(s.facing - sent.facing), Math.cos(s.facing - sent.facing))) > TURNED_RAD;
+      if (!changed && now - sent!.at < STATE_KEEP_MS) return;
+      presence.sendState(s);
+      sent = { ...s, at: now };
+    }, STATE_EVERY_MS);
 
     return () => {
       window.clearInterval(creditsEvery);
+      window.clearInterval(stateEvery);
+      offTyping();
+      presence.close();
+      useGame.getState().setSender(null);
+      useGame.getState().setConnection("offline", null);
+      useGame.getState().setPlayers([]);
       off();
       engine.dispose();
       delete window.__engine;
+      delete window.__game;
     };
   }, []);
 

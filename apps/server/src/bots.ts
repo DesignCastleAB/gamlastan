@@ -124,7 +124,8 @@ class Bot {
       this.x += Math.cos(this.heading) * d;
       this.z += Math.sin(this.heading) * d;
     }
-    this.send({ t: "state", x: this.x, y: 0, z: this.z, facing: this.heading, anim: this.anim });
+    // `facing` is the walker's: 0 along +z, turning towards +x; the heading above is a maths angle from +x
+    this.send({ t: "state", x: this.x, y: 0, z: this.z, facing: Math.atan2(Math.cos(this.heading), Math.sin(this.heading)), anim: this.anim });
   }
 
   stop() {

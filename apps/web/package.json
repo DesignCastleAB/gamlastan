@@ -8,14 +8,17 @@
     "build": "node scripts/copy-decoders.mjs && next build --webpack",
     "start": "next start -p 3200",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.scripts.json --noEmit",
-    "test": "echo \"no tests\"",
+    "test": "tsx --test scripts/city/*.test.ts",
     "perf": "node scripts/perf-gate.mjs",
     "assets:engine": "tsx scripts/assets/engine-build.ts",
     "assets:engine-audit": "tsx scripts/assets/engine-audit.ts",
     "assets:path-textures": "tsx scripts/assets/path-textures.ts",
     "kit:make": "node scripts/assets/kit-make.mjs",
-    "city:fetch": "node scripts/city/osm-fetch.mjs && node scripts/city/osm-islands.mjs && node scripts/city/osm-trees.mjs",
+    "city:fetch": "node scripts/city/osm-fetch.mjs",
+    "city:heights": "node scripts/city/ground-fetch.mjs",
     "city:build": "tsx scripts/city/osm-build.ts",
+    "city:check": "node scripts/city/check.mjs",
+    "city:extend": "node scripts/city/extend.mjs",
     "city:walk": "tsx scripts/city/walk-probe.ts",
     "city:textures": "node scripts/city/textures.mjs",
     "city:texgen": "node scripts/city/texgen.mjs",
@@ -26,6 +29,7 @@
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
+    "@gamlastan/protocol": "workspace:*",
     "n8ao": "^2.0.1",
     "next": "^16.3.5",
     "postprocessing": "^6.39.5",
@@ -33,8 +37,7 @@
     "react-dom": "^19.3.0",
     "straight-skeleton": "^3.0.0",
     "three": "^0.186.0",
-    "zustand": "^5.0.15",
-    "@gamlastan/protocol": "workspace:*"
+    "zustand": "^5.0.15"
   },
   "devDependencies": {
     "@gltf-transform/core": "^4.5.0",
@@ -49,6 +52,7 @@
     "meshoptimizer": "^1.2.0",
     "obj2gltf": "^3.2.0",
     "playwright": "^1.63.0",
+    "polygon-clipping": "^0.15.7",
     "sharp": "^0.35.4",
     "tsx": "^4.23.13",
     "typescript": "^7.0.2"

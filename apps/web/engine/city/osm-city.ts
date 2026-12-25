@@ -25,7 +25,8 @@ type XZ = [number, number];
 
 export interface CityData {
   attribution: string;
-  islands: { name: string; outline: XZ[] }[];
+  /** the land: closed outlines, each with a quay round it; `area` is the area of world/areas.json it belongs to */
+  islands: { name: string; outline: XZ[]; area?: string }[];
   buildings: {
     id: number;
     name?: string;
@@ -48,7 +49,7 @@ export interface CityData {
     base?: number;
   }[];
   squares: { id: number; name?: string; outline: XZ[] }[];
-  streets: { id: number; name?: string; kind: string; points: XZ[]; width: number; steps: boolean; bridge: boolean }[];
+  streets: { id: number; name?: string; kind: string; points: XZ[]; width: number; steps: boolean; bridge: boolean; road?: boolean }[];
   /** the trees: OpenStreetMap's own first, then those planted by rule (scripts/city/osm-build.ts) */
   trees?: { id: number; at: XZ; kind?: string }[];
   /** parks, gardens and lawns as OpenStreetMap maps them */
@@ -147,20 +148,13 @@ const PIECES = Object.values(FACADES.pieces) as Piece[];
 const SHOPS = PIECES.filter((p) => p.kind === "shop");
 const PORTALS = PIECES.filter((p) => p.kind === "portal");
 
-/** The streets a car belongs on: asphalt with painted lines (OpenStreetMap highway kinds). */
-export const ROAD_KINDS = new Set(["trunk", "trunk_link", "primary", "primary_link", "secondary", "secondary_link", "tertiary", "tertiary_link"]);
-
 /**
- * Roads OpenStreetMap files as `unclassified` that are the town's real car roads, asphalt in
- * life: Munkbroleden along the western quay from Riddarholmsbron round to Slussen, the bridge
- * itself, and Skeppsbron's own unclassified carriageways. Narrow unclassified ways (Myntgatan,
- * Storkyrkobrinken …) stay the cobbled lanes they are.
+ * Is this street a car road — asphalt, painted lines, road lights, the minimap's road network?
+ * The build says so (`road`, scripts/city/osm-build.ts `carRoad`): from OpenStreetMap's own
+ * tags, or by the rule the street's area gives in world/areas.json.
  */
-const ROAD_NAMES = new Set(["Munkbroleden", "Riddarholmsbron", "Skeppsbron", "Strömsborgsbron"]);
-
-/** Is this street a car road — asphalt, road lights, the minimap's road network? */
-export function isRoad(st: { kind: string; name?: string; width: number }): boolean {
-  return ROAD_KINDS.has(st.kind) || (st.kind === "unclassified" && st.width >= 5 && !!st.name && ROAD_NAMES.has(st.name));
+export function isRoad(st: { road?: boolean }): boolean {
+  return st.road === true;
 }
 
 /** The streets that trade: their houses get shopfronts on the ground floor. */

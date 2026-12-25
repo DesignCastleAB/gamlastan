@@ -58,16 +58,58 @@ packages/protocol   the messages the two speak
 
 ## The city pipeline
 
-`world/gamla-stan.json` is committed; these only matter when rebuilding it.
+`world/gamla-stan.json` is committed; these only matter when rebuilding or
+extending it. The world is made of **areas**, listed in `world/areas.json`:
+each a box of the real map, how its land is found (OpenStreetMap islands by
+name, or a box of the mainland less its water), where its ground heights come
+from, and how its car roads are told from its lanes
+(`scripts/city/areas.mjs` says what each field means). Gamla Stan is the first.
 
-- `pnpm --filter web city:fetch` asks Overpass for the buildings, streets,
-  islands and trees of Gamla Stan (`scripts/city/osm-fetch.mjs`,
-  `osm-islands.mjs`, `osm-trees.mjs`) into `assets-src/osm/`.
+- `pnpm --filter web city:fetch [id …]` asks Overpass for each area's
+  buildings, streets, water, islands and trees (`scripts/city/osm-fetch.mjs`)
+  into `assets-src/osm/<id>.json`.
+- `pnpm --filter web city:heights [id …]` samples Google's Elevation API over
+  the areas whose `ground.source` is `google`
+  (`GOOGLE_MAPS_API_KEY` in `apps/web/.env`).
 - `pnpm --filter web city:build` turns that into `world/gamla-stan.json`:
-  footprints, heights, roof skeletons, street widths, planted trees and the
-  terrain grid (`scripts/city/osm-build.ts`).
+  land outlines, footprints, heights, roof skeletons, street widths and which
+  streets are car roads, planted trees and the terrain grid
+  (`scripts/city/osm-build.ts`). An area with no raw data here is kept exactly
+  as the world file has it; `--keep id,id` or `--keep-built` keeps others too.
+- `pnpm --filter web city:check` says what each area has and what it lacks.
 - `city:textures`, `city:texgen`, `city:facades`, `city:heroes`,
   `city:ground` and `city:trees` make the KTX2 texture sets under
   `public/engine/tex/`; `city:walk` probes the physics ground.
 - `pnpm --filter web perf` measures the frame against `apps/web/perf-log.json`
   (needs the dev server and a GPU).
+
+### Extending the map
+
+```
+pnpm --filter web city:extend -- --place "Skeppsholmen"
+pnpm --filter web city:extend -- --name "Södra Norrmalm" --bbox 59.3285,18.058,59.3345,18.076
+pnpm --filter web city:extend -- --remove norrmalm
+```
+
+`city:extend` adds an area to `world/areas.json`, fetches it, builds it beside
+the areas already there (which are kept untouched) and prints the check: what
+is **needed** before the area can be played, and what is missing **for Gamla
+Stan's quality** — each with what to give or run to close it. It builds what it
+can and asks for the rest; it does not guess. Typically it asks for:
+
+- **a box**, when the place is only a point in OpenStreetMap;
+- **the road in**, when no street or bridge joins the new area to the old
+  (Skeppsholmen's bridge lands on Blasieholmen, not on Gamla Stan);
+- **ground heights**: a Google Maps Platform key for the Elevation API, or
+  heights pinned by hand (`scripts/city/ground/gamla-stan.json` is the model) —
+  without them the land is level;
+- **the landmarks' own façades** and **what the district is built of**: new
+  houses wear Gamla Stan's old-town kit until told otherwise.
+
+The roads are OpenStreetMap's: every street, bridge and flight of steps where
+it runs and as wide as it is mapped. Car roads — asphalt, painted lines, road
+lights — are the classified roads plus the unclassified and residential
+streets open to motor traffic and not mapped as setts or paving; Gamla Stan
+keeps its own rule (its lanes stay cobbled). The world is still one file loaded
+in one piece, and the engine's water and view reach about 1.25 km from
+Stortorget: the check says when an extension outgrows either.

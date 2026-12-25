@@ -8,6 +8,32 @@ where and how to run it.
 The dev server is on :3200 and the presence server on :4100. Ports 3100 and
 4000 belong to another project on this machine: never use them.
 
+## Extending the map
+
+When someone asks for the map to reach a new place, do not edit
+`apps/web/world/gamla-stan.json` or the build by hand: run
+
+    pnpm --filter web city:extend -- --place "<name>"
+    pnpm --filter web city:extend -- --name "<name>" --bbox <south,west,north,east>
+
+and read its output (`README.md`, "Extending the map"). It adds the area to
+`apps/web/world/areas.json`, builds it beside the areas already built — which it
+never changes — and lists what is MISSING: needed before the area can be played,
+and for Gamla Stan's quality. **Put that list to whoever asked, as questions, and
+wait for the answers** (a box, the road in, a key for the heights, the
+landmarks, what the district is built of). Do not invent heights, façades or a
+road that OpenStreetMap does not have. An area whose check still says NEEDED is
+not finished: say so rather than commit it as done. `city:extend -- --remove
+<id>` takes an area out again.
+
+The roads must stay the real ones: a street is drivable because OpenStreetMap
+maps it as one (`carRoad` in `apps/web/scripts/city/osm-build.ts`), never
+because it was drawn in.
+
+The raw map data (`apps/web/assets-src/`) is not in git and OpenStreetMap
+changes daily: an area fetched again is not the area that was built. Rebuild an
+existing area only when asked to.
+
 ## Git safety
 
 **Never run any of these without first satisfying (a) or (b):**

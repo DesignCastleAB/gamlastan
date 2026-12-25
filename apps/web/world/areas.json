@@ -1,0 +1,13 @@
+{
+  "origin": { "lat": 59.32505, "lon": 18.07068 },
+  "areas": [
+    {
+      "id": "gamla-stan",
+      "name": "Gamla Stan",
+      "bbox": [59.318, 18.059, 59.33, 18.08],
+      "land": { "islands": ["Stadsholmen", "Riddarholmen", "Helgeandsholmen", "Strömsborg"] },
+      "ground": { "source": "pins", "file": "ground/gamla-stan.json" },
+      "roads": { "rule": "named", "names": ["Munkbroleden", "Riddarholmsbron", "Skeppsbron", "Strömsborgsbron"] }
+    }
+  ]
+}

@@ -3,7 +3,11 @@ import { useEffect, useRef } from "react";
 import { createEngine, type Engine } from "@engine/index";
 import type { CityData } from "@engine/city/osm-city";
 import { lookUrl } from "@engine/actors/looks";
+import type { RoadsData } from "@engine/city/road-plan";
+import type { Garage } from "@engine/actors/garage";
 import gamlaStanJson from "@world/gamla-stan.json";
+import roadsJson from "@world/roads.json";
+import carsJson from "@world/cars.json";
 import type { Look as WireLook, PlayerState } from "@gamlastan/protocol";
 import { useGame, type GameState } from "@/store/game";
 import { perf } from "@/lib/perf";
@@ -26,6 +30,16 @@ const STATE_KEEP_MS = 500;
 /** a move this small, or a turn this small, is not worth a message */
 const MOVED_M = 0.02;
 const TURNED_RAD = 0.01;
+
+/** the car driven last, for the next visit */
+const CAR_KEY = "gamlastan-car";
+const lastCar = () => {
+  try {
+    return localStorage.getItem(CAR_KEY);
+  } catch {
+    return null;
+  }
+};
 
 /** the socket's state as the HUD names it (store/game.ts `Connection`) */
 function connectionOf(status: PresenceStatus, attempt: number): GameState["connection"] {
@@ -57,11 +71,26 @@ export function EngineWorld() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const credits = useRef<HTMLDivElement>(null);
   const hint = useRef<HTMLDivElement>(null);
+  const dash = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!canvas.current) return;
     const { name, look } = useGame.getState();
-    const engine = createEngine(canvas.current, { gamlaStan: gamlaStanJson as unknown as CityData, name, model: lookUrl(look) });
+    const engine = createEngine(canvas.current, {
+      gamlaStan: gamlaStanJson as unknown as CityData,
+      roads: roadsJson as unknown as RoadsData,
+      garage: carsJson as unknown as Garage,
+      car: lastCar(),
+      onCar: (id) => {
+        try {
+          localStorage.setItem(CAR_KEY, id);
+        } catch {
+          /* no storage: the default next time */
+        }
+      },
+      name,
+      model: lookUrl(look),
+    });
 
     let frameMs = 16.7;
     let lastHint: string | null = null;
@@ -71,6 +100,20 @@ export function EngineWorld() {
       if (s.hint !== lastHint && hint.current) {
         lastHint = s.hint;
         hint.current.textContent = s.hint ?? "";
+      }
+      // at the wheel: speed, gear, revs, and the limit of the road
+      if (dash.current) {
+        dash.current.hidden = !s.drive;
+        if (s.drive) {
+          const { kmh, gear, rpm, redline, limit } = s.drive;
+          const [speed, box, sign] = dash.current.querySelectorAll<HTMLElement>("[data-v]");
+          speed!.textContent = String(Math.round(kmh));
+          box!.textContent = gear ? `D${gear}` : "R";
+          sign!.textContent = limit ? String(limit) : "";
+          sign!.hidden = !limit;
+          dash.current.classList.toggle("over", !!limit && kmh > limit + 3);
+          dash.current.style.setProperty("--revs", Math.min(rpm / redline, 1).toFixed(3));
+        }
       }
       perf.frameMs = s.frameMs;
       perf.ready = engine.ready;
@@ -197,6 +240,12 @@ export function EngineWorld() {
       <canvas ref={canvas} style={{ position: "fixed", inset: 0, width: "100%", height: "100%", display: "block" }} />
       <div ref={credits} className="city-credits" />
       <div ref={hint} className="city-hint" />
+      <div ref={dash} className="city-dash" hidden>
+        <b data-v="speed">0</b>
+        <span>km/h</span>
+        <i data-v="gear">D1</i>
+        <em data-v="limit" hidden />
+      </div>
       <CityMinimap />
     </>
   );

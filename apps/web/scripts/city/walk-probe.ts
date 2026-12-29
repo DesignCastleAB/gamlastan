@@ -18,11 +18,14 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import RAPIER from "@dimforge/rapier3d-compat";
 import type { CityData } from "../../engine/city/osm-city";
+import { applyRoads, type RoadsData } from "../../engine/city/road-plan";
 import { setTerrain } from "../../engine/city/terrain";
 import { CityPhysics } from "../../engine/physics/city-physics";
 
 type XZ = [number, number];
 const data = JSON.parse(readFileSync(resolve(__dirname, "../../world/gamla-stan.json"), "utf8")) as CityData;
+// the roads as planned, with their kerbs and railings (world/roads.json); PLAN=0 walks the town without them
+if (process.env.PLAN !== "0") applyRoads(data, JSON.parse(readFileSync(resolve(__dirname, "../../world/roads.json"), "utf8")) as RoadsData);
 const SPEED = +(process.env.SPEED ?? 1.7);
 const DT = 1 / 60;
 const ONLY = process.env.ONLY;

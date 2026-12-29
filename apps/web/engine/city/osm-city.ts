@@ -8,6 +8,12 @@ import { Grove } from "./grove";
 import { dressFacades } from "./facade-kit";
 import { PIECE, QUAY, setTerrain, type Terrain, type TerrainGrid, type Tread } from "./terrain";
 import { HeroFacades } from "./heroes";
+import type { RoadsData } from "./road-plan";
+import { planMarks, type Marks } from "./road-marks";
+import { slab } from "./road-surfaces";
+import { ROAD_LIFT, roadPaint } from "./roads";
+import { ASPHALT } from "./surface-map";
+import { StreetFurniture } from "./street-furniture";
 import { WARM, chimney, cornerMean, curvedProfile, depthBehind, dome, dormers, frontRuns, gableFront, pointInPolygon, spire, steppedProfile, type Run, type Slope } from "./roof-kit";
 
 /**
@@ -58,6 +64,8 @@ export interface CityData {
   beds?: { at: XZ; r: number; lawn: boolean }[];
   /** the lie of the land: a grid of ground heights over the islands (city/terrain.ts) */
   terrain?: TerrainGrid | null;
+  /** how the car roads are planned (city/road-plan.ts `applyRoads`, from world/roads.json) */
+  roads?: RoadsData;
 }
 
 /**
@@ -74,7 +82,7 @@ const hash = (n: number) => {
 };
 
 /** One material's worth of triangles: positions, normals, uvs (texture repeats), colours, and the wall grid's attributes. */
-class Acc {
+export class Acc {
   pos: number[] = [];
   nor: number[] = [];
   uv: number[] = [];
@@ -334,9 +342,10 @@ export class OsmCity implements System {
     readonly data: CityData,
     prepare: (m: THREE.Material) => void = () => {},
     sets: Partial<Record<CityRole, string>> = {},
+    detail: { mirror: boolean; furniture: number } = { mirror: false, furniture: 0 },
   ) {
     this.root.name = "gamla-stan";
-    this.materials = new CityMaterials(renderer, prepare, sets);
+    this.materials = new CityMaterials(renderer, prepare, sets, detail.mirror);
     this.terrain = setTerrain(data);
     this.build();
     // the famous buildings' own drawn façades over their street walls (city/heroes.ts)
@@ -345,6 +354,15 @@ export class OsmCity implements System {
     // the street lanterns, and the light they throw on every city surface (city/lanterns.ts, lamp-light.ts)
     this.lanterns = new StreetLanterns(data, prepare);
     this.root.add(this.lanterns.mesh);
+    // the roads' paint, and what stands along the streets, instanced (city/street-furniture.ts)
+    if (data.roads) {
+      const marks = (this.marks = planMarks(data, this.terrain.surfaces));
+      this.root.add(...roadPaint(this.terrain, marks, this.materials.paint(), this.materials.tracks()));
+      if (detail.furniture > 0) {
+        this.street = new StreetFurniture(data, this.terrain, marks, prepare, detail.furniture);
+        this.root.add(this.street.root);
+      }
+    }
     this.ready = true;
   }
 
@@ -378,7 +396,7 @@ export class OsmCity implements System {
     }
     this.ground(acc);
     // a tree stands a little into its ground, so a slope never shows daylight under the trunk
-    this.grove = new Grove(this.materials, (this.data.trees ?? []).map((t) => t.at), (x, z) => this.terrain.ground(x, z) - 0.05);
+    this.grove = new Grove(this.materials, (this.data.trees ?? []).map((t) => t.at).filter(([x, z]) => !this.data.roads || this.terrain.surfaces.at(x, z) !== ASPHALT), (x, z) => this.terrain.ground(x, z) - 0.05);
     this.root.add(this.grove.root);
 
     if (decals.pos.length) {
@@ -1029,9 +1047,9 @@ export class OsmCity implements System {
     /** the ground's own normal at (x, z): up, tipped down its slope */
     const slope = (x: number, z: number) => new THREE.Vector3(T.ground(x - 1, z) - T.ground(x + 1, z), 2, T.ground(x, z - 1) - T.ground(x, z + 1)).normalize();
     /** a ring laid on the ground, `lift` over it, facing up */
-    const lay = (into: Acc, ring: XZ[], lift: number, col: THREE.Color) => {
-      const { verts, tris } = T.drape(ring);
-      const P = verts.map(([x, z]) => new THREE.Vector3(x, T.ground(x, z) + lift, z));
+    const lay = (into: Acc, ring: XZ[] | { verts: XZ[]; tris: number[] }, lift: number | ((x: number, z: number) => number), col: THREE.Color) => {
+      const { verts, tris } = Array.isArray(ring) ? T.drape(ring) : ring;
+      const P = verts.map(([x, z]) => new THREE.Vector3(x, T.ground(x, z) + (typeof lift === "number" ? lift : lift(x, z)), z));
       const N = verts.map(([x, z]) => slope(x, z));
       // drape winds counter-clockwise in (x, z), which faces down: each triangle taken the other way round
       for (let k = 0; k < tris.length; k += 3)
@@ -1098,10 +1116,15 @@ export class OsmCity implements System {
     // the roads a car belongs on (trunk and tertiary — Centralbron, Skeppsbron, Slottskajen, Norrbro …)
     // are asphalt with painted lines, laid a little over the cobbles so their junctions stay clean
     const asphalt = acc("asphalt");
+    const roads = this.data.roads;
+    const walks = new Set(roads?.walks);
+    if (roads) this.roadSurfaces(roads, lay, asphalt, stone);
     for (const st of this.data.streets) {
       const road = isRoad(st);
+      // a planned road over land is part of the joined carriageway, and its pavements of the raised ones
+      if (roads && !st.bridge && (road || walks.has(st.id))) continue;
       const into = road ? asphalt : cobble;
-      const lift = 0.06 + (road ? 0.02 : 0);
+      const lift = road ? ROAD_LIFT : 0.06;
       const w = st.width / 2;
       const pts = st.points;
       const flights = st.steps && !st.bridge ? T.stairs(st) : null;
@@ -1130,6 +1153,7 @@ export class OsmCity implements System {
         else for (let k = 0; k < count; k++) pieces.push([(len * k) / count, (len * (k + 1)) / count, NaN, NaN]);
         pieces.forEach(([s0, s1, ya, yb], k) => {
           const deck = !Number.isNaN(ya);
+          if (roads && road && !deck) return;
           // square ends overlap the next segment a little, so bends have no gaps
           const e0 = k === 0 ? s0 - 0.3 : s0;
           const e1 = k === pieces.length - 1 ? s1 + 0.3 : s1;
@@ -1161,11 +1185,66 @@ export class OsmCity implements System {
               : undefined,
             road ? [w, 0, 0] : undefined,
           );
+          // the deck has an edge: its stone face, seen from the water and the next bridge
+          if (deck)
+            for (const side of [1, -1]) {
+              const p0 = corner(s0, side);
+              const p1 = corner(s1, side);
+              const low = (p: THREE.Vector3) => p.clone().setY(p.y - 0.95);
+              quad(stone, [low(p0), low(p1), p1, p0], new THREE.Vector3(px, 0, pz).multiplyScalar(side).normalize(), [[s0, 0], [s1, 0], [s1, 0.95], [s0, 0.95]], WHITE);
+            }
         });
         along += len;
       }
     }
   }
+
+  /** The planned roads over land: the joined carriageways, and the raised pavements with their granite kerbs. */
+  private roadSurfaces(roads: RoadsData, lay: (into: Acc, s: { verts: XZ[]; tris: number[] }, lift: number | ((x: number, z: number) => number), col: THREE.Color) => void, asphalt: Acc, stone: Acc) {
+    const T = this.terrain;
+    const S = T.surfaces;
+    for (const p of roads.road) lay(asphalt, slab(T, p), ROAD_LIFT, WHITE);
+    const paving = new THREE.Color(0.9, 0.91, 0.94);
+    const granite = new THREE.Color(1.22, 1.2, 1.18);
+    const top = (x: number, z: number) => ROAD_LIFT + S.rise(x, z);
+    for (const p of roads.walk) {
+      const s = slab(T, p);
+      lay(stone, s, top, paving);
+      s.rings.forEach((ring, r) => {
+        // outward: away from the paving
+        const sg = (signedArea(ring) > 0 ? 1 : -1) * (r === 0 ? 1 : -1);
+        let along = 0;
+        for (let i = 0; i < ring.length; i++) {
+          const [x1, z1] = ring[i]!;
+          const [x2, z2] = ring[(i + 1) % ring.length]!;
+          const len = Math.hypot(x2 - x1, z2 - z1);
+          if (len < 1e-3) continue;
+          const nx = ((z2 - z1) / len) * sg;
+          const nz = (-(x2 - x1) / len) * sg;
+          const mx = (x1 + x2) / 2;
+          const mz = (z1 + z2) / 2;
+          const y1 = T.ground(x1, z1);
+          const y2 = T.ground(x2, z2);
+          const h1 = top(x1, z1);
+          const h2 = top(x2, z2);
+          const out = new THREE.Vector3(nx, 0, nz);
+          quad(stone, [new THREE.Vector3(x1, y1 - 0.02, z1), new THREE.Vector3(x2, y2 - 0.02, z2), new THREE.Vector3(x2, y2 + h2, z2), new THREE.Vector3(x1, y1 + h1, z1)], out, [[along, 0], [along + len, 0], [along + len, h2], [along, h1]], granite);
+          // the kerbstone's own top, where the road is beside it
+          if (S.at(mx + nx * 0.45, mz + nz * 0.45) === ASPHALT) {
+            const W = 0.24;
+            const o = (x: number, z: number, w: number, h: number) => new THREE.Vector3(x - nx * w, T.ground(x, z) + h + 0.006, z - nz * w);
+            quad(stone, [o(x1, z1, 0, h1), o(x2, z2, 0, h2), o(x2, z2, W, h2), o(x1, z1, W, h1)], UP, [[along, 0], [along + len, 0], [along + len, W], [along, W]], granite);
+          }
+          along += len;
+        }
+      });
+    }
+  }
+
+  /** the roads' paint and posts, as planned (city/road-marks.ts) */
+  marks: Marks | null = null;
+  /** what stands along the streets, instanced */
+  street: StreetFurniture | null = null;
 
   /** A flight of steps: its treads, and a riser wherever one tread (or the ground at its foot) steps up to the next. */
   private flight(into: Acc, treads: Tread[]) {
@@ -1214,15 +1293,19 @@ export class OsmCity implements System {
    */
   furniture(): { x: number; z: number; y: number; r: number; h: number }[] {
     const trunks = (this.grove?.trunks ?? []).map((t) => ({ ...t, y: this.terrain.ground(t.x, t.z), h: 3 }));
-    return [...trunks, ...(this.lanterns?.posts ?? [])];
+    return [...trunks, ...(this.lanterns?.posts ?? []), ...(this.street?.posts ?? [])];
   }
 
   update() {
-    if (this.camera) this.grove?.update(this.camera);
+    if (this.camera) {
+      this.grove?.update(this.camera);
+      this.street?.update(this.camera);
+    }
   }
 
   dispose() {
     this.root.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+    this.street?.dispose();
     this.materials.dispose();
     this.heroes.dispose();
   }

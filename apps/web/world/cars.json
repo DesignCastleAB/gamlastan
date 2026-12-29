@@ -1,0 +1,52 @@
+{
+  "default": "porsche-911",
+  "cars": [
+    {
+      "id": "porsche-911",
+      "name": "Porsche 911 Carrera 4S",
+      "model": "/engine/cars/porsche-911.glb",
+      "credit": "Porsche 911 Carrera 4S by Karol Miklas, CC BY-SA 4.0 (optimised copy, same licence)",
+      "licence": "CC BY-SA 4.0",
+      "paint": "#aeb3b9",
+      "half": [0.9, 0.3, 2.3],
+      "mass": 1500,
+      "drive": "awd",
+      "torque": 440,
+      "redline": 7400,
+      "gears": [3.91, 2.29, 1.58, 1.18, 0.94, 0.79, 0.62],
+      "final": 3.44,
+      "topSpeed": 130,
+      "grip": 1.12
+    },
+    {
+      "id": "stad",
+      "name": "Stadsbil (small hatchback)",
+      "model": "builtin:hatch",
+      "licence": "made by this project (engine/actors/car-model.ts)",
+      "paint": "#7a1f1c",
+      "mass": 1180,
+      "drive": "fwd",
+      "torque": 200,
+      "redline": 6200,
+      "gears": [3.7, 2.05, 1.36, 1.03, 0.82],
+      "final": 3.9,
+      "topSpeed": 120,
+      "grip": 1.0
+    },
+    {
+      "id": "kombi",
+      "name": "Kombi (estate)",
+      "model": "builtin:estate",
+      "licence": "made by this project (engine/actors/car-model.ts)",
+      "paint": "#27415f",
+      "mass": 1720,
+      "drive": "awd",
+      "torque": 400,
+      "redline": 5200,
+      "gears": [4.2, 2.5, 1.65, 1.22, 0.95, 0.78],
+      "final": 3.2,
+      "topSpeed": 125,
+      "grip": 1.0
+    }
+  ]
+}

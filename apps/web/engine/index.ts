@@ -17,9 +17,12 @@ import { world as worldUniforms } from "./render/uniforms";
 import { OsmCity, type CityData } from "./city/osm-city";
 import { Walker, type Clip, type WalkerInfo } from "./actors/walker";
 import { Others, type OtherPlayer } from "./actors/others";
-import { Car, CAR_CREDIT, REACH, type CarInfo } from "./actors/car";
+import { Car, REACH, type CarInfo } from "./actors/car";
+import { pickCar, type Garage } from "./actors/garage";
 import { CityPhysics, loadRapier } from "./physics/city-physics";
 import { addFurnitureColliders } from "./physics/furniture";
+import { Props } from "./physics/props";
+import { RoadIndex, applyRoads, type RoadsData } from "./city/road-plan";
 import { softGround } from "./city/soft-ground";
 
 /**
@@ -43,6 +46,8 @@ export interface EngineStatus {
   hint: string | null;
   /** on foot, at the wheel, or over the map */
   mode: "walk" | "drive" | "map";
+  /** at the wheel: the speed, the gear (0 in reverse), and the limit of the road one is on, if it has one */
+  drive: { kmh: number; gear: number; rpm: number; redline: number; limit: number | null; car: string } | null;
 }
 
 type Vec3 = [number, number, number];
@@ -88,6 +93,8 @@ export interface Engine {
    * or the other way from now. Resolves once the change is made.
    */
   drive(on?: boolean): Promise<void>;
+  /** Swap the car for another of the garage's, where it stands (`G`); the next one without an id. Resolves with its id. */
+  changeCar(id?: string): Promise<string | null>;
   /** the car, for the capture scripts: null when the engine has none */
   readonly car: (CarInfo & { press(code: string, down: boolean): void; teleport(x: number, z: number, heading?: number): void; groundAt(x: number, z: number, from?: number): number | null }) | null;
   /** Credits owed on screen for what is in the scene now (the car's model). */
@@ -123,11 +130,14 @@ export interface EngineOptions {
   model?: string;
   /** the player's name, over their head */
   name?: string;
-  /**
-   * A car to drive, as a glTF URL (actors/car.ts says what it must be). The
-   * repository ships none: without one there is no car, and E and C do nothing.
-   */
-  car?: string;
+  /** how the roads are laid out (`world/roads.json`, city/road-plan.ts); without it they are plain ribbons */
+  roads?: RoadsData;
+  /** the cars there are to drive (`world/cars.json`, actors/garage.ts); without any, E and C do nothing */
+  garage?: Garage;
+  /** the car to start with, by id (`?car=` overrides it) */
+  car?: string | null;
+  /** a car was chosen: the page remembers it */
+  onCar?: (id: string) => void;
   /** how many passers-by walk the streets (actors/city-people.ts); `?crowd=` overrides it */
   crowd?: number;
 }
@@ -138,6 +148,8 @@ const READY_FRAMES = 30;
 const IDLE_AFTER_MS = 2500;
 const IDLE_FPS = 30;
 const STATUS_EVERY_MS = 250;
+/** the speedometer wants to be quicker */
+const STATUS_DRIVING_MS = 80;
 const DEFAULT_CROWD = 80;
 
 export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): Engine {
@@ -145,6 +157,9 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
   const quality = readQuality(window.location.search);
   const snap = url.get("snap") === "1";
   const data = opts.gamlaStan;
+  // the roads' lanes, kerbs and widths, before anything reads the streets
+  if (opts.roads) applyRoads(data, opts.roads);
+  const roads = new RoadIndex(data);
 
   const renderer = new THREE.WebGLRenderer({
     canvas,
@@ -199,7 +214,7 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
   // ?ground=scan keeps the photo-scanned street stone; by default the drawn Stockholm granite (scripts/city/ground.mjs)
   const planted = { grass: "grass_gen", bed: "bed_gen", asphalt: "asphalt_gen" };
   const groundSets = url.get("ground") === "scan" ? { quay: "stone", ...planted } : { cobble: "cobble_gen", stone: "stone_gen", quay: "quay_gen", ...planted };
-  const city = new OsmCity(renderer, data, prepare, groundSets);
+  const city = new OsmCity(renderer, data, prepare, groundSets, { mirror: quality.streetMirror > 0, furniture: quality.furniture });
   city.camera = camera;
   scene.add(city.root);
   // the passers-by (actors/city-people.ts): `?crowd=0` empties the streets, `?light` too
@@ -215,11 +230,14 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
   // the bridges' decks meet the ground where they land, so wheels and feet roll straight on; with the
   // street furniture (physics/furniture.ts) for both.
   let physics: Promise<CityPhysics> | null = null;
+  // what a car can knock over (physics/props.ts)
+  let props: Props | null = null;
   const cityPhysics = () =>
     (physics ??= loadRapier().then((R) => {
       const p = new CityPhysics(R, data);
       // and the trees' trunks and the lantern posts, where the city draws them (physics/furniture.ts)
       addFurnitureColliders(R, p.world, city.furniture());
+      if (city.street) props = new Props(R, p.world, city.street.movables);
       return p;
     }));
 
@@ -229,7 +247,8 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
   // and a car to drive, if the engine was given one: E beside it gets in, C from the map (or `?drive=1`) goes straight to it
   // and everyone else in the room, as the presence server reports them (actors/others.ts)
   const others = new Others({ scene, camera, renderer, data, prepare, limitShadow });
-  const car = opts.car ? new Car({ model: opts.car, scene, camera, canvas, renderer, prepare, physics: cityPhysics, limitShadow, soft: softGround(data) }) : null;
+  const first = opts.garage ? pickCar(opts.garage, url.get("car") ?? opts.car ?? null) : null;
+  const car = first ? new Car({ spec: first, stepped: () => props?.update(), scene, camera, canvas, renderer, prepare, physics: cityPhysics, limitShadow, soft: softGround(data) }) : null;
   const ORBIT_NEAR = camera.near;
   /** on foot or at the wheel: near enough for a camera backed against a wall, far enough to keep depth precision */
   const WALK_NEAR = 0.2;
@@ -340,6 +359,21 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
       switching = false;
     }
   };
+  /** another of the garage's cars in this one's place */
+  const changeCar = async (id?: string): Promise<string | null> => {
+    const all = opts.garage?.cars ?? [];
+    if (!car || switching || !all.length) return car?.spec.id ?? null;
+    const next = id ? all.find((c) => c.id === id) : all[(all.findIndex((c) => c.id === car.spec.id) + 1) % all.length];
+    if (!next) return car.spec.id;
+    switching = true;
+    try {
+      await car.change(next);
+      opts.onCar?.(next.id);
+    } finally {
+      switching = false;
+    }
+    return car.spec.id;
+  };
   /** Esc from the driver's seat: stop, park, and back to the map over the car */
   const parkToMap = async () => {
     if (!car?.active || switching) return;
@@ -387,7 +421,8 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
     if (spot) car.teleport(spot.x, spot.z, spot.heading);
     await drive(true);
   };
-  const hint = () => (!car ? null : car.state === "driving" ? "E — get out" : byCar() ? "E — drive" : walker.active ? "E — call the car" : null);
+  const more = (opts.garage?.cars.length ?? 0) > 1;
+  const hint = () => (!car ? null : car.state === "driving" ? `E — get out${more ? " · G — next car" : ""}` : byCar() ? `E — drive the ${car.spec.name}` : walker.active ? "E — call the car" : null);
   const onKey = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
@@ -401,6 +436,7 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
       else if (walker.active) void fetchCar();
       else if (walker.state !== "loading") void drive(true);
     } else if (e.code === "KeyC" && car && !car.active && !walker.active && walker.state !== "loading") void drive(true);
+    else if (e.code === "KeyG" && car?.active && more) void changeCar();
     else if (e.code === "Escape" && document.pointerLockElement !== canvas) {
       if (walker.active) void walk(false);
       else if (car?.active) void parkToMap();
@@ -408,6 +444,11 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
   };
   window.addEventListener("keydown", onKey);
 
+  const dash = (c: Car) => {
+    const i = c.info;
+    const [x, , z] = i.position;
+    return { kmh: Math.abs(i.kmh), gear: i.gear, rpm: i.rpm, redline: c.spec.redline, limit: roads.at(x, z, 1)?.way.speed ?? null, car: c.spec.name };
+  };
   const listeners = new Set<(s: EngineStatus) => void>();
 
   /** the map camera on its way somewhere (`flyTo`), eased from where it was */
@@ -512,7 +553,7 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
     profiler.endFrame(dt, now);
     frames++;
 
-    if (now - lastStatus > STATUS_EVERY_MS) {
+    if (now - lastStatus > (car?.active ? STATUS_DRIVING_MS : STATUS_EVERY_MS)) {
       lastStatus = now;
       // among passers-by the player's name shows at any distance, so you can tell which one is you
       if (crowd && walker.active) {
@@ -529,6 +570,7 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
           distance: camera.position.distanceTo(controls.target),
           hint: hint(),
           mode: car?.active ? "drive" : walker.active ? "walk" : "map",
+          drive: car?.active ? dash(car) : null,
         };
         for (const fn of listeners) fn(status);
       }
@@ -574,11 +616,12 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
     },
     walk,
     drive,
+    changeCar,
     get car() {
       return car ? Object.assign(car.info, { press: (code: string, down: boolean) => car.press(code, down), teleport: (x: number, z: number, heading?: number) => car.teleport(x, z, heading), groundAt: (x: number, z: number, from?: number) => car.groundAt(x, z, from) }) : null;
     },
     credits() {
-      return car?.loaded ? [CAR_CREDIT] : [];
+      return car?.loaded && car.spec.credit ? [car.spec.credit] : [];
     },
     self() {
       if (car?.active) {

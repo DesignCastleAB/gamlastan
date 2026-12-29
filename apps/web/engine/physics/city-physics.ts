@@ -1,6 +1,7 @@
 import type RAPIER_NS from "@dimforge/rapier3d-compat";
 import * as THREE from "three";
 import type { CityData } from "../city/osm-city";
+import { railings, slab } from "../city/road-surfaces";
 import { DECK_OVERHANG, setTerrain, type Terrain } from "../city/terrain";
 
 type Rapier = typeof RAPIER_NS;
@@ -84,6 +85,16 @@ export class CityPhysics {
       // it by half a riser (city/terrain.ts `stairs`), so a foot on the slope is on a tread to a few
       // centimetres. A solid step or wedge would stand proud of the ground wherever the hillside falls away
       // across the flight, and catch the stride at its side.
+    }
+
+    if (data.roads) {
+      // the pavements: raised slabs, their rims the kerbs a wheel bumps up
+      for (const p of data.roads.walk) this.pavement(body, ground, p);
+      // the bridges' railings
+      for (const r of railings(ground)) {
+        const len = Math.hypot(r.b[0] - r.a[0], r.b[1] - r.a[1]);
+        this.box(body, r.a[0], r.a[1], r.b[0], r.b[1], len + 0.1, 0.05, Math.min(r.ya, r.yb) - 0.3, Math.max(r.ya, r.yb) + 1.1);
+      }
     }
 
     // houses: a wall per outline edge, courtyard rings too
@@ -174,6 +185,35 @@ export class CityPhysics {
       tri(ringTop[i]!, ringTop[j]!, n + j, out);
       tri(ringTop[i]!, n + j, n + i, out);
     }
+    const flags = this.R.TriMeshFlags.FIX_INTERNAL_EDGES | this.R.TriMeshFlags.DELETE_DEGENERATE_TRIANGLES;
+    this.world.createCollider(this.R.ColliderDesc.trimesh(verts, new Uint32Array(idx), flags), body);
+  }
+
+  /** A pavement: a closed slab, its top a kerb over the ground, its bottom well in it (closed for the same reason an island is). */
+  private pavement(body: RAPIER_NS.RigidBody, ground: Terrain, poly: XZ[][]) {
+    const s = slab(ground, poly);
+    const n = s.verts.length;
+    const verts = new Float32Array(n * 6);
+    s.verts.forEach(([x, z], i) => {
+      const g = ground.ground(x, z);
+      verts.set([x, g + ground.surfaces.rise(x, z), z], i * 3);
+      verts.set([x, g - 0.6, z], (n + i) * 3);
+    });
+    const idx: number[] = [];
+    // each edge of the top that only one triangle has is the rim: walled down to the bottom
+    const rim = new Map<string, [number, number]>();
+    for (let k = 0; k < s.tris.length; k += 3) {
+      // drape winds anticlockwise in (x, z), which faces down: turned over for the top
+      const [a, b, c] = [s.tris[k]!, s.tris[k + 2]!, s.tris[k + 1]!];
+      idx.push(a, b, c, n + a, n + c, n + b);
+      for (const [p, q] of [[a, b], [b, c], [c, a]] as const) {
+        const back = `${q},${p}`;
+        if (rim.has(back)) rim.delete(back);
+        else rim.set(`${p},${q}`, [p, q]);
+      }
+    }
+    for (const [p, q] of rim.values()) idx.push(p, n + p, n + q, p, n + q, q);
+    if (!idx.length) return;
     const flags = this.R.TriMeshFlags.FIX_INTERNAL_EDGES | this.R.TriMeshFlags.DELETE_DEGENERATE_TRIANGLES;
     this.world.createCollider(this.R.ColliderDesc.trimesh(verts, new Uint32Array(idx), flags), body);
   }

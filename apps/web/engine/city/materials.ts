@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
 import { world } from "../render/uniforms";
 import { lampLit } from "./lamp-light";
+import { weathered, type Weathering } from "./weathered";
 import { STATE_FRAGMENT, WALL_FRAGMENT, WALL_NORMAL, WALL_PARS, WALL_VERTEX } from "./wall-shader";
 
 /**
@@ -20,6 +21,18 @@ export type CityRole = "plaster" | "cobble" | "tile" | "metal" | "copper" | "bri
 
 /** Metres one texture repeat covers; the builder divides its metre UVs by this (city/osm-city.ts). */
 export const TEX_SCALE: Record<CityRole, number> = { plaster: 2.5, cobble: 2.2, tile: 2.2, metal: 2.5, copper: 2.5, brick: 1.8, stone: 2.4, wood: 2, quay: 2.4, grass: 2, bed: 2, asphalt: 2 };
+
+/** What rain and snow do to each surface (city/weathered.ts). */
+const WEATHER: Partial<Record<CityRole, Weathering>> = {
+  asphalt: { porous: 0.45, puddles: true, snow: 0.35 },
+  cobble: { porous: 0.4, puddles: true, snow: 0.62 },
+  stone: { porous: 0.38, puddles: true, snow: 0.8 },
+  grass: { porous: 0.25, snow: 1 },
+  bed: { porous: 0.3, snow: 0.9 },
+  tile: { porous: 0.25, snow: 0.92 },
+  metal: { porous: 0.1, snow: 0.88 },
+  copper: { porous: 0.1, snow: 0.8 },
+};
 
 const WINDOWS = /* glsl */ `
 varying vec2 vCityUv; // metres: along the façade, up from the ground
@@ -66,6 +79,8 @@ export class CityMaterials {
     renderer: THREE.WebGLRenderer,
     private readonly prepare: (m: THREE.Material) => void = () => {},
     private readonly sets: Partial<Record<CityRole, string>> = {},
+    /** the wet street mirrors the town (render/mirror.ts) */
+    private readonly mirror = false,
   ) {
     this.loader = new KTX2Loader().setTranscoderPath("/basis/").detectSupport(renderer);
   }
@@ -131,30 +146,50 @@ export class CityMaterials {
             }`,
           );
       };
-    // a road's paint: edge lines 30 cm in from the kerb, a dashed centre line on a road wide enough
-    // for two lanes — worn where the wheels run, in the road's own frame (aMeters: along, across; aWall.x: half width)
+    // asphalt: two scales of the same picture, turned against each other so no tile shows; the stones in it,
+    // paler where the binder has worn; patches laid later and darker, and the cracks sealed with tar. The paint
+    // and the wheels' tracks are meshes of their own (city/roads.ts)
     if (role === "asphalt")
       m.onBeforeCompile = (shader) => {
         shader.vertexShader = shader.vertexShader
-          .replace("#include <common>", "#include <common>\nattribute vec2 aMeters;\nattribute vec3 aWall;\nvarying vec2 vRoad;\nvarying float vHalf;\nvarying vec2 vGroundXZ;")
-          .replace("#include <begin_vertex>", "#include <begin_vertex>\nvRoad = aMeters;\nvHalf = aWall.x;\nvGroundXZ = (modelMatrix * vec4(position, 1.0)).xz;");
+          .replace("#include <common>", "#include <common>\nvarying vec2 vGroundXZ;")
+          .replace("#include <begin_vertex>", "#include <begin_vertex>\nvGroundXZ = (modelMatrix * vec4(position, 1.0)).xz;");
         shader.fragmentShader = shader.fragmentShader
-          .replace("#include <common>", `#include <common>\nvarying vec2 vRoad;\nvarying float vHalf;\nvarying vec2 vGroundXZ;\n${GROUND_NOISE}`)
+          .replace("#include <common>", `#include <common>\nvarying vec2 vGroundXZ;\nfloat tarSeal = 0.0;\n${GROUND_NOISE}`)
           .replace(
-            "#include <roughnessmap_fragment>",
-            /* glsl */ `#include <roughnessmap_fragment>
+            "#include <map_fragment>",
+            /* glsl */ `
+            #ifdef USE_MAP
             {
-              float across = abs(vRoad.y);
-              float aa = fwidth(across) + 0.01;
-              float edge = vHalf > 2.5 ? smoothstep(vHalf - 0.45 - aa, vHalf - 0.45, across) * (1.0 - smoothstep(vHalf - 0.3, vHalf - 0.3 + aa, across)) : 0.0;
-              float dash = step(mod(vRoad.x, 9.0), 4.5);
-              float centre = vHalf >= 3.5 ? (1.0 - smoothstep(0.06, 0.06 + aa, across)) * dash : 0.0;
-              float wear = 0.55 + 0.45 * groundNoise(vGroundXZ * 0.9);
-              float paint = max(edge, centre) * wear;
-              diffuseColor.rgb = mix(diffuseColor.rgb * (0.9 + 0.2 * groundNoise(vGroundXZ * 0.05)), vec3(0.82, 0.82, 0.78), paint);
-              roughnessFactor = mix(roughnessFactor, 0.55, paint);
+              vec4 near1 = texture2D(map, vMapUv);
+              vec4 near2 = texture2D(map, mat2(0.80, 0.60, -0.60, 0.80) * vMapUv * 0.37 + 0.31);
+              diffuseColor *= mix(near1, near2, 0.25 + 0.5 * groundNoise(vGroundXZ * 0.31));
+            }
+            #endif
+            {
+              float far = clamp(length(vViewPosition) / 60.0, 0.0, 1.0);
+              float broad = groundNoise(vGroundXZ * 0.045);
+              float grit = groundHash(floor(vGroundXZ * 70.0));
+              diffuseColor.rgb *= 0.80 + 0.32 * broad + (grit - 0.5) * 0.22 * (1.0 - far);
+              // a patch: a square of newer asphalt, some twenty metres from the next, its joint sealed
+              vec2 cell = floor(vGroundXZ / 17.0);
+              vec2 in17 = vGroundXZ - (cell + 0.25 + 0.5 * vec2(groundHash(cell + 3.0), groundHash(cell + 9.0))) * 17.0;
+              float turnP = groundHash(cell + 5.0) * 1.5;
+              in17 = mat2(cos(turnP), sin(turnP), -sin(turnP), cos(turnP)) * in17;
+              vec2 half17 = vec2(0.7 + 2.2 * groundHash(cell + 1.0), 0.5 + 0.9 * groundHash(cell + 2.0));
+              float dP = max(abs(in17.x) - half17.x, abs(in17.y) - half17.y);
+              if (groundHash(cell) > 0.62) {
+                diffuseColor.rgb *= 1.0 - 0.3 * (1.0 - smoothstep(-0.02, 0.02, dP));
+                tarSeal = 1.0 - smoothstep(0.02, 0.045, abs(dP));
+              }
+              // cracks: where a slow noise crosses its middle, here and there
+              float crack = abs(groundNoise(vGroundXZ * 0.42 + groundNoise(vGroundXZ * 2.1) * 0.35) - 0.5);
+              float where = smoothstep(0.55, 0.75, groundNoise(vGroundXZ * 0.07 + 40.0));
+              tarSeal = max(tarSeal, (1.0 - smoothstep(0.004, 0.011, crack)) * where) * (1.0 - far);
+              diffuseColor.rgb *= 1.0 - 0.62 * tarSeal;
             }`,
-          );
+          )
+          .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor * (0.92 + 0.12 * groundNoise(vGroundXZ * 1.3)), 0.38, tarSeal);");
       };
     if (walls)
       m.onBeforeCompile = (shader) => {
@@ -170,10 +205,54 @@ export class CityMaterials {
           .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>\n${WALL_NORMAL}`)
           .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += cityGlow;");
       };
+    const wx = WEATHER[role];
+    if (wx) weathered(m, wx, this.mirror);
     lampLit(m); // the street lanterns' light (city/lamp-light.ts)
     this.prepare(m);
     this.made.set(role, m);
     return m;
+  }
+
+  private readonly laid: THREE.MeshStandardMaterial[] = [];
+
+  /** Road paint: thermoplastic white with glass in it, worn through to the stones, lost under snow (city/roads.ts). */
+  paint(): THREE.MeshStandardMaterial {
+    const m = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.78, 0.78, 0.75), roughness: 0.5, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10 });
+    this.flat(m, "paint", /* glsl */ `
+      float chips = wearNoise(vWearPos * 6.0) * 0.6 + wearNoise(vWearPos * 21.0) * 0.4;
+      float old = wearNoise(vWearPos * 0.11 + 9.0);
+      diffuseColor.a *= smoothstep(0.12 + 0.24 * old, 0.3 + 0.3 * old, chips) * (0.92 - 0.25 * old) * (1.0 - 0.85 * uSnowP);
+      diffuseColor.rgb *= 0.86 + 0.2 * chips;`);
+    return m;
+  }
+
+  /** Where the wheels run: the asphalt polished and darkened, and in snow the two tracks they keep open. */
+  tracks(): THREE.MeshStandardMaterial {
+    const m = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.018, 0.018, 0.02), roughness: 0.55, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
+    this.flat(m, "tracks", /* glsl */ `
+      float edgeT = 1.0 - smoothstep(0.35, 1.0, abs(vWearUv.x));
+      float patchy = 0.55 + 0.6 * wearNoise(vWearPos * 0.23) + 0.25 * (wearNoise(vWearPos * 5.0) - 0.5);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.05, 0.055), uSnowP);
+      diffuseColor.a *= edgeT * patchy * mix(0.11, 0.75, uSnowP);`);
+    return m;
+  }
+
+  private flat(m: THREE.MeshStandardMaterial, name: string, body: string) {
+    m.name = `city-${name}`;
+    m.customProgramCacheKey = () => `city-${name}`;
+    m.onBeforeCompile = (shader) => {
+      shader.uniforms.uSnowP = world.uSnow;
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nvarying vec2 vWearUv;\nvarying vec2 vWearPos;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWearUv = uv;\nvWearPos = position.xz;");
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", `#include <common>\nuniform float uSnowP;\nvarying vec2 vWearUv;\nvarying vec2 vWearPos;\n${GROUND_NOISE.replace(/ground(Hash|Noise)/g, "wear$1")}`)
+        .replace("#include <map_fragment>", `{ ${body} }`);
+    };
+    weathered(m, { porous: 0.3 }, false);
+    lampLit(m);
+    this.prepare(m);
+    this.laid.push(m);
   }
 
   private leaf?: THREE.MeshStandardMaterial;
@@ -296,6 +375,7 @@ export class CityMaterials {
   }
 
   dispose() {
+    for (const m of this.laid) m.dispose();
     this.leaf?.map?.dispose();
     this.leaf?.dispose();
     this.leafShadow?.dispose();

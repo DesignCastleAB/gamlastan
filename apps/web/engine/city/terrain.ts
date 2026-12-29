@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { CityData } from "./osm-city";
+import { ASPHALT, PAVEMENT, SurfaceMap, WATER } from "./surface-map";
 
 /**
  * The lie of the land: Gamla Stan is a hill.
@@ -147,11 +148,28 @@ export class Terrain {
     return best;
   }
 
-  /** What a foot stands on: a bridge's deck where there is one, else the ground. */
-  at(x: number, z: number): number {
+  /** What a wheel stands on: a bridge's deck where there is one, else the ground. */
+  road(x: number, z: number): number {
     const g = this.ground(x, z);
     const d = this.deck(x, z);
     return d !== null && d > g ? d : g;
+  }
+
+  /** What a foot stands on: the same, or the raised pavement beside a road (city/surface-map.ts). */
+  at(x: number, z: number): number {
+    return this.road(x, z) + (this.surfaces.at(x, z) === PAVEMENT ? this.surfaces.rise(x, z) : 0);
+  }
+
+  /** What a tyre is on at (x, z): the surface, or asphalt on a bridge's deck. */
+  underWheel(x: number, z: number): number {
+    const s = this.surfaces.at(x, z);
+    return s === WATER ? ASPHALT : s;
+  }
+
+  private map: SurfaceMap | null = null;
+  /** what the ground is made of, and where the pavements stand up from it */
+  get surfaces(): SurfaceMap {
+    return (this.map ??= new SurfaceMap(this.data));
   }
 
   /**
@@ -375,11 +393,12 @@ export class Terrain {
    * they cross a grid line, then its triangles clipped cell by cell, so every
    * vertex can take the ground's height and the surface follows it. Returns
    * the split ring (for walls hung from its edge) and the triangles over
-   * shared, deduplicated vertices.
+   * shared, deduplicated vertices. `holes` are cut out of it, split the same way.
    */
-  drape(ring: XZ[]): { ring: XZ[]; verts: XZ[]; tris: number[] } {
+  drape(ring: XZ[], holes: XZ[][] = []): { ring: XZ[]; holes: XZ[][]; verts: XZ[]; tris: number[] } {
     const { x0, z0, cell } = this.grid;
     // 1. the ring, split at every grid line it crosses
+    const cut = (ring: XZ[]): XZ[] => {
     const split: XZ[] = [];
     for (let i = 0; i < ring.length; i++) {
       const a = ring[i]!;
@@ -400,6 +419,11 @@ export class Terrain {
       ts.sort((p, q) => p - q);
       for (const t of ts) split.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
     }
+    return split;
+    };
+    const split = cut(ring);
+    const splitHoles = holes.map(cut);
+    const all = [split, ...splitHoles].flat();
     // 2. its triangles, each clipped to the cells it covers
     const verts: XZ[] = [];
     const index = new Map<string, number>();
@@ -412,10 +436,10 @@ export class Terrain {
     const tris: number[] = [];
     const flat = THREE.ShapeUtils.triangulateShape(
       split.map(([x, z]) => new THREE.Vector2(x, z)),
-      [],
+      splitHoles.map((h) => h.map(([x, z]) => new THREE.Vector2(x, z))),
     );
     for (const t of flat) {
-      const tri: [XZ, XZ, XZ] = [split[t[0]!]!, split[t[1]!]!, split[t[2]!]!];
+      const tri: [XZ, XZ, XZ] = [all[t[0]!]!, all[t[1]!]!, all[t[2]!]!];
       const ccw = (tri[1][0] - tri[0][0]) * (tri[2][1] - tri[0][1]) - (tri[2][0] - tri[0][0]) * (tri[1][1] - tri[0][1]) > 0;
       const i0 = Math.floor((Math.min(tri[0][0], tri[1][0], tri[2][0]) - x0) / cell);
       const i1 = Math.floor((Math.max(tri[0][0], tri[1][0], tri[2][0]) - x0) / cell);
@@ -434,7 +458,7 @@ export class Terrain {
           }
         }
     }
-    return { ring: split, verts, tris };
+    return { ring: split, holes: splitHoles, verts, tris };
   }
 }
 

@@ -5,8 +5,8 @@
  * - The engine: a flat six fires three times a revolution, so its note is
  *   rpm / 20 Hz — a sawtooth there, a square an octave down for the boxer's
  *   uneven rumble, a triangle an octave up for the induction's edge — through a
- *   low-pass that opens with the throttle and a soft clipper for grit. RPM is
- *   simulated: five gears spread over 0–115 km/h, up at 7000, down at 3200;
+ *   low-pass that opens with the throttle and a soft clipper for grit. RPM and
+ *   gear are the drivetrain's (actors/drivetrain.ts);
  *   standing still the throttle revs it free; wheelspin in a drift lets it
  *   flare. Lifting off from high revs crackles: short band-passed noise pops,
  *   scheduled at random for half a second.
@@ -23,15 +23,16 @@
  * the tab or `M` silence it (M toggles, and is remembered for the session).
  */
 
-const GEARS = [32, 55, 78, 98, 118].map((k) => k / 3.6);
 const IDLE = 850;
 const REDLINE = 7200;
-const UP_AT = 7000;
-const DOWN_AT = 3200;
 
 export interface CarAudioInput {
   /** m/s along the nose */
   speed: number;
+  /** the drivetrain's: revs, gear from 0, and where its red begins */
+  rpm: number;
+  gear: number;
+  redline: number;
   /** 0..1 */
   throttle: number;
   /** 0..1: how much the rear tyres slide */
@@ -153,12 +154,10 @@ export class CarAudio {
     this.t += dt;
     const ctx = this.ctx;
     if (!ctx || !this.on) return;
-    // the gearbox: the gear the road speed wants, with room between up and down so it does not hunt
     const v = Math.max(Math.abs(i.speed), 0);
-    const rpmIn = (g: number) => IDLE + ((REDLINE - IDLE) * v) / GEARS[g]!;
-    if (this.gear < GEARS.length - 1 && rpmIn(this.gear) > UP_AT) this.gear++;
-    else if (this.gear > 0 && rpmIn(this.gear) < DOWN_AT && rpmIn(this.gear - 1) < UP_AT - 400) this.gear--;
-    let target = rpmIn(this.gear);
+    // the engine and the gear are the drivetrain's (actors/drivetrain.ts), its revs sung on this engine's scale
+    this.gear = i.gear;
+    let target = Math.max(IDLE, (i.rpm / i.redline) * REDLINE);
     // standing (or crawling) the clutch is in: the throttle revs it free
     if (v < 3) target = Math.max(target, IDLE + i.throttle * 3600);
     // a sliding rear lets the revs flare with the throttle

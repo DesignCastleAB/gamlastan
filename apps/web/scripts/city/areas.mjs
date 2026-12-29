@@ -23,6 +23,7 @@ import { resolve } from "node:path";
 export const web = resolve(import.meta.dirname, "../..");
 export const AREAS_FILE = resolve(web, "world/areas.json");
 export const rawFile = (id) => resolve(web, `assets-src/osm/${id}.json`);
+export const roadsFile = (id) => resolve(web, `assets-src/osm/${id}.roads.json`);
 export const elevationFile = (id) => resolve(web, `assets-src/elevation/${id}.json`);
 
 /** What is wrong with an area's entry, as sentences; empty when it is sound. */

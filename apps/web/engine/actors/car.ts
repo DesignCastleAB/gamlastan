@@ -4,22 +4,26 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
-import { groundAt } from "../city/terrain";
+import { ROAD_LIFT } from "../city/roads";
+import { ASPHALT } from "../city/surface-map";
+import { groundAt, terrain } from "../city/terrain";
 import { WATER_Y, type CityPhysics } from "../physics/city-physics";
 import { CAMERA_CAST } from "../physics/furniture";
 import { world as worldUniforms } from "../render/uniforms";
 import { CarAudio, type CarAudioState } from "./car-audio";
 import { SkidMarks, TyreSmoke } from "./car-fx";
+import { carScene, type Shape } from "./car-model";
+import { Drivetrain, gripOn, rollOn } from "./drivetrain";
+import type { CarSpec } from "./garage";
 
 /**
  * A car to drive the real Gamla Stan in, parked on Skeppsbron.
  *
- * The model is not part of this repository: the engine builds a car only when
- * it is given one (`EngineOptions.car`, a glTF URL; `CarOptions.model`). It
- * was written against a Porsche 911 Carrera 4S by Karol Miklas (CC BY-SA 4.0,
- * `CAR_CREDIT` is shown on screen while that car is in the world): a glTF in
- * metres, Y up, facing +z, with its wheels in groups named for their axle
- * (see `dress`). Another model keeping to that shape will do.
+ * Which car is the garage's to say (actors/garage.ts, world/cars.json): a
+ * glTF, or one the engine makes itself (actors/car-model.ts), with its data
+ * sheet. A glTF is in metres, Y up, facing +z, with its wheels in groups named
+ * for their axle (see `dress`); one that is not says how to turn it into that.
+ * `change` swaps one car for another where it stands (`G`).
  *
  * Getting in: walk up to it (`P`) and press `E` (or `F`) within `REACH`
  * metres; `E` again stops the car and lets you out by the driver's door.
@@ -67,22 +71,22 @@ import { SkidMarks, TyreSmoke } from "./car-fx";
  * (`merge`, a dozen meshes), only the tyres of the wheels cast, and the whole
  * car casts only into the cascades it can be seen in (`limitShadow`).
  *
- * The model's near-black paint is resprayed GT silver (`PAINT`, see
- * `fitMaterial`): black on dark setts under a sky-only reflection map read as
- * a hole in the street.
+ * What moves it is its data sheet (actors/drivetrain.ts): an engine with a
+ * torque curve through a gearbox that changes by itself, on the wheels it
+ * drives; and what holds it is the road under each wheel — asphalt, setts, a
+ * pavement or a lawn, dry, wet or under snow. A road tyre's grip, not a race
+ * car's: it brakes from 50 in some ten metres in the dry and twice that on
+ * wet setts, and the wheel turns no further than the tyres could follow.
  */
-export const CAR_CREDIT = "Porsche 911 Carrera 4S by Karol Miklas, CC BY-SA 4.0";
 
 /** the physics step, s */
 const STEP = 1 / 120;
 const MAX_STEPS = 6;
 
-/** chassis */
-const MASS = 1500;
 /** the centre of mass, in the car's frame (origin mid-car, wheels' bottom at about y = -0.63): low, for stability */
-const COM = { x: 0, y: -0.3, z: -0.1 };
-/** the chassis box's half extents and centre: from under the sills to the waist, the bumpers' length */
-const HALF = { x: 0.9, y: 0.3, z: 2.3 };
+const COM = { x: 0, y: -0.26, z: -0.1 };
+/** where a model's wheels touch the road, in its own frame */
+const FLOOR = -0.63;
 const HALF_Y_AT = 0.02;
 
 /**
@@ -100,13 +104,6 @@ const SUSP_MAX_FORCE = 50_000;
 /** how far the springs settle under the car's weight at rest: the wheels are hung this much higher, so they sit where the model has them */
 const SAG = 0.06;
 
-/**
- * tyres: grip, as a multiple of the load on the tyre. At 2.2 the car took a
- * steady corner at 1.8 g and snapped round it as if on rails, with no sense of
- * weight; at 1.5 it corners at about 1.3 g (a sports car on good tyres, and
- * arcade-generous), and a handbrake slide carries its speed.
- */
-const FRICTION_SLIP = 1.5;
 const SIDE_STIFFNESS = 1.0;
 
 /**
@@ -158,11 +155,10 @@ const BOUNCE_MAX = 4.5;
 const SHAKE_FULL = 14;
 const SHAKE_AMPLITUDE = 0.22;
 
-/** drive: N total at the wheels at a standstill, easing with speed and governed off at TOP_SPEED */
-const ENGINE = 11_000;
-const TOP_SPEED = 100 / 3.6;
 const REVERSE = 4_500;
 const REVERSE_TOP = 20 / 3.6;
+/** the speed the camera counts as fast, m/s */
+const FAST = 100 / 3.6;
 /** brake impulse per wheel per second, N */
 const BRAKE = 4_200;
 const HANDBRAKE = 4_500;
@@ -171,28 +167,23 @@ const DRIFT_HANDBRAKE = 1_600;
 /** how fast the lever is pulled and let go, 1/s */
 const HAND_PULL = 16;
 const HAND_RELEASE = 30;
-/** engine braking and rolling resistance when neither pedal is down */
-const COAST = 420;
 /** air drag, N per (m/s)² */
 const DRAG = 0.42;
 
-/** steering: the wheels' lock at a standstill, radians, easing to STEER_FAST at speed */
-const STEER_LOCK = 0.58;
-const STEER_FAST = 0.1;
+/** steering: the wheels' lock at a standstill, radians; at speed, no more than the tyres can follow, and a little over (see `step`) */
+const STEER_LOCK = 0.6;
+const STEER_OVER = 1.25;
 /** steering rate, 1/s (an exponential approach to what the keys ask) */
 const STEER_RATE = 7;
 /** Rapier's sense of steering and drive relative to ours: + steers left (towards +x), + drives forward (+z) */
 const STEER_SIGN = 1;
 const ENGINE_SIGN = 1;
 
-/** the body's colour: GT silver */
-const PAINT = "#aeb3b9";
-
 /** the car's reflections, against the scene's own (render/sky.ts sets that low, for stone) */
 const ENV_INTENSITY = 1.3;
 
-/** the model is drawn this much above the physics: the streets' drawn surface lies 6–8 cm over the islands' collider */
-const VISUAL_LIFT = 0.075;
+/** the model is drawn this much above the physics: the streets' drawn surface lies this much over the islands' collider */
+const VISUAL_LIFT = ROAD_LIFT;
 
 /** how near the walker must be to get in, metres from the car's middle */
 export const REACH = 3.2;
@@ -227,8 +218,15 @@ export interface CarInfo {
   position: [number, number, number];
   /** radians: 0 faces +z, turning towards +x */
   heading: number;
+  /** which car it is (world/cars.json) */
+  id: string;
   /** m/s along the car's nose (negative in reverse) */
   speed: number;
+  /** 1-based; 0 in reverse */
+  gear: number;
+  rpm: number;
+  /** the friction under the wheels, on average */
+  grip: number;
   kmh: number;
   steer: number;
   wheelsInContact: number;
@@ -261,8 +259,8 @@ export interface CarInfo {
 }
 
 export interface CarOptions {
-  /** the car's glTF (see above) */
-  model: string;
+  /** the car (actors/garage.ts) */
+  spec: CarSpec;
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   canvas: HTMLCanvasElement;
@@ -273,6 +271,8 @@ export interface CarOptions {
   limitShadow?: (at: THREE.Object3D, reach: number, casters: THREE.Object3D[]) => () => void;
   /** is (x, z) grass or earth, where a sliding tyre leaves no mark (city/soft-ground.ts) */
   soft?: (x: number, z: number) => boolean;
+  /** after each physics step: whatever else in the world moves (physics/props.ts) */
+  stepped?: () => void;
 }
 
 interface Wheel {
@@ -289,6 +289,13 @@ interface Wheel {
 export class Car {
   state: State = "off";
   readonly root = new THREE.Group();
+  spec: CarSpec;
+  private train!: Drivetrain;
+  /** the friction under each wheel now, and its average */
+  private readonly mu = [1, 1, 1, 1];
+  private grip = 1;
+  private half = { x: 0.9, y: 0.3, z: 2.3 };
+  private braking = false;
 
   private R: typeof RAPIER_NS | null = null;
   private physics: CityPhysics | null = null;
@@ -302,7 +309,7 @@ export class Car {
   private readonly model = new THREE.Group();
   private readonly wheels: Wheel[] = [];
   /** lamp materials, with how bright each glows at full night */
-  private readonly lamps: { mat: THREE.MeshStandardMaterial; power: number }[] = [];
+  private readonly lamps: { mat: THREE.MeshStandardMaterial; power: number; rear: boolean }[] = [];
   private readonly spot = new THREE.SpotLight(0xfff2dd, 0, 60, 0.62, 0.55, 1.2);
 
   // driving
@@ -374,6 +381,7 @@ export class Car {
   private static readonly NO_ROT = { x: 0, y: 0, z: 0, w: 1 };
 
   constructor(private readonly o: CarOptions) {
+    this.spec = o.spec;
     this.root.name = "car";
     // the root (and the spot light in it) is in the scene from the start; the model shows once loaded
     this.model.visible = false;
@@ -481,17 +489,93 @@ export class Car {
 
   private async load() {
     const t0 = performance.now();
-    const ktx2 = new KTX2Loader().setTranscoderPath("/basis/").detectSupport(this.o.renderer);
-    const loader = new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
-    const [physics, gltf] = await Promise.all([this.o.physics(), loader.loadAsync(this.o.model)]);
-    ktx2.dispose();
+    const [physics, scene] = await Promise.all([this.o.physics(), this.fetch(this.spec)]);
     if (this.disposed) return;
     this.physics = physics;
     this.R = physics.R;
-    this.dress(gltf.scene);
-    this.build();
+    this.dress(scene);
+    this.build(PARK.x, PARK.z, PARK.heading);
     this.model.visible = true;
-    console.info(`[car] ready in ${(performance.now() - t0).toFixed(0)} ms; wheels ${this.wheels.map((w) => `(${w.hub.toArray().map((v) => v.toFixed(2))}) r${w.radius.toFixed(3)}`).join(" ")}`);
+    console.info(`[car] ${this.spec.id} ready in ${(performance.now() - t0).toFixed(0)} ms; wheels ${this.wheels.map((w) => `(${w.hub.toArray().map((v) => v.toFixed(2))}) r${w.radius.toFixed(3)}`).join(" ")}`);
+  }
+
+  /** The car's model in the engine's frame: metres, facing +z, its wheels' bottoms at FLOOR, mid-car over the origin. */
+  private async fetch(spec: CarSpec): Promise<THREE.Object3D> {
+    if (spec.model.startsWith("builtin:")) return carScene(spec.model.slice(8) as Shape, spec.paint ?? "#8b9095");
+    const ktx2 = new KTX2Loader().setTranscoderPath("/basis/").detectSupport(this.o.renderer);
+    const gltf = await new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder).loadAsync(spec.model);
+    ktx2.dispose();
+    const root = new THREE.Group();
+    const inner = gltf.scene;
+    if (spec.scale) inner.scale.multiplyScalar(spec.scale);
+    if (spec.turn) inner.rotation.y += THREE.MathUtils.degToRad(spec.turn);
+    root.add(inner);
+    // the model's own names, put into the engine's: its wheels in two groups, its materials by what they are
+    if (spec.wheels)
+      for (const [axle, names] of [["wheels.front", spec.wheels.front], ["wheels.rear", spec.wheels.rear]] as const) {
+        const g = new THREE.Group();
+        g.name = axle;
+        root.add(g);
+        root.updateMatrixWorld(true);
+        for (const n of names) {
+          const node = inner.getObjectByName(n) ?? inner.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(n));
+          if (node) g.attach(node);
+        }
+      }
+    if (spec.materials)
+      root.traverse((o) => {
+        const m = (o as THREE.Mesh).material as THREE.Material | undefined;
+        if (!m) return;
+        if (spec.materials!.paint?.includes(m.name)) m.name = "paint";
+        else if (spec.materials!.lamps?.includes(m.name)) m.name = "lights";
+        else if (spec.materials!.rubber?.includes(m.name)) m.name = "rubber";
+      });
+    // stood on its wheels, for a model with another origin
+    if (spec.wheels || spec.scale || spec.turn) {
+      root.updateMatrixWorld(true);
+      const box = new THREE.Box3();
+      for (const n of ["wheels.front", "wheels.rear"]) {
+        const g = root.getObjectByName(n) ?? root.getObjectByName(n.replace(".", ""));
+        if (g) box.expandByObject(g);
+      }
+      const all = new THREE.Box3().setFromObject(root);
+      if (!box.isEmpty()) root.position.set(-(all.min.x + all.max.x) / 2, FLOOR - box.min.y, -(all.min.z + all.max.z) / 2);
+    }
+    return root;
+  }
+
+  /**
+   * Another car in this one's place: where it stands, facing as it does, and
+   * still being driven if it was. The headlights' lamp and everything else that
+   * is in the scene for good stays, so no shader is compiled again.
+   */
+  async change(spec: CarSpec): Promise<void> {
+    if (spec.id === this.spec.id || this.disposed) return;
+    await this.preload();
+    const scene = await this.fetch(spec);
+    if (this.disposed) return;
+    const p = this.body!.translation();
+    const h = this.heading();
+    const wasActive = this.active;
+    const world = this.physics!.world;
+    this.unlimit?.();
+    world.removeVehicleController(this.vehicle!);
+    world.removeRigidBody(this.body!);
+    disposeTree(this.model);
+    this.model.clear();
+    this.wheels.length = 0;
+    this.lamps.length = 0;
+    this.shiny.length = 0;
+    this.lampByKey.clear();
+    this.env = null;
+    this.spec = spec;
+    this.dress(scene);
+    this.build(p.x, p.z, h);
+    if (wasActive) {
+      this.body!.setBodyType(this.R!.RigidBodyType.Dynamic, true);
+      this.lastVel.x = this.lastVel.y = this.lastVel.z = 0;
+      this.rearGrip = 1;
+    }
   }
 
   /**
@@ -582,7 +666,7 @@ export class Car {
         if (!lamp) {
           lamp = lampMaterial(mat, front);
           this.lampByKey.set(key, lamp);
-          this.lamps.push({ mat: lamp, power: front ? 7 : 4 });
+          this.lamps.push({ mat: lamp, power: front ? 7 : 4, rear: !front });
           this.shiny.push(lamp);
           this.o.prepare(lamp);
         }
@@ -592,7 +676,7 @@ export class Car {
       }
       let done = seen.get(mat);
       if (!done) {
-        done = fitMaterial(mat);
+        done = fitMaterial(mat, this.spec.paint);
         seen.set(mat, done);
         if ((done as THREE.MeshStandardMaterial).isMeshStandardMaterial) this.shiny.push(done as THREE.MeshStandardMaterial);
         this.o.prepare(done);
@@ -601,6 +685,13 @@ export class Car {
       mesh.material = mat;
       // glass and the clear coat's film cast no shadow; the car's shape is in its paint
       if (mat.transparent) mesh.castShadow = false;
+    }
+    // the chassis box, from the body's bounds where the data sheet does not say
+    if (this.spec.half) [this.half.x, this.half.y, this.half.z] = this.spec.half;
+    else {
+      const b = new THREE.Box3().setFromObject(scene);
+      const out = Math.max(...this.wheels.map((w) => Math.abs(w.hub.x))) + 0.12;
+      this.half = { x: Math.min((b.max.x - b.min.x) / 2, out), y: 0.3, z: (b.max.z - b.min.z) / 2 - 0.04 };
     }
     // Sketchfab's baked contact shadow under the car: the cascades draw a real one
     const plane = scene.getObjectByName("Plane");
@@ -669,18 +760,19 @@ export class Car {
   private yawInertia = 3000;
 
   /** The chassis and its vehicle controller, parked. */
-  private build() {
+  private build(x: number, z: number, heading: number) {
     const R = this.R!;
     const world = this.physics!.world;
     const bodyDesc = R.RigidBodyDesc.fixed()
-      .setTranslation(PARK.x, this.restHeight(), PARK.z)
-      .setRotation(yawQuat(PARK.heading))
+      .setTranslation(x, this.restHeight(x, z), z)
+      .setRotation(yawQuat(heading))
       .setCcdEnabled(true)
       .setLinearDamping(0.02)
       .setAngularDamping(0.4)
       .setCanSleep(false);
     this.body = world.createRigidBody(bodyDesc);
     // a box's inertia, for a car's mass: I = m/12 (a² + b²) about each axis
+    const { half: HALF, spec: { mass: MASS } } = this;
     const w = HALF.x * 2;
     const h = 1.1;
     const l = HALF.z * 2;
@@ -710,19 +802,23 @@ export class Car {
       v.setWheelSuspensionCompression(i, SUSP_COMPRESSION);
       v.setWheelSuspensionRelaxation(i, SUSP_RELAXATION);
       v.setWheelMaxSuspensionForce(i, SUSP_MAX_FORCE);
-      v.setWheelFrictionSlip(i, FRICTION_SLIP);
+      v.setWheelFrictionSlip(i, this.spec.grip);
       v.setWheelSideFrictionStiffness(i, SIDE_STIFFNESS);
     }
     this.vehicle = v;
+    this.train = new Drivetrain(this.spec, this.wheels[2]?.radius ?? 0.33);
     this.camBall = new R.Ball(CAM_RADIUS);
-    this.safe.y = this.restHeight();
+    this.safe.x = x;
+    this.safe.z = z;
+    this.safe.heading = heading;
+    this.safe.y = this.restHeight(x, z);
     this.sync();
   }
 
   /** the chassis origin's height when the car stands on the ground at (x, z) (city/terrain.ts) */
   private restHeight(x = PARK.x, z = PARK.z) {
     const rear = this.wheels[2];
-    return groundAt(x, z) + (rear ? rear.radius - rear.hub.y : 0.63);
+    return terrain()!.at(x, z) + (rear ? rear.radius - rear.hub.y : 0.63);
   }
 
   private heading(): number {
@@ -764,6 +860,7 @@ export class Car {
       while (this.acc >= STEP && n < MAX_STEPS) {
         this.remember();
         this.step(STEP);
+        this.o.stepped?.();
         this.acc -= STEP;
         n++;
       }
@@ -780,7 +877,7 @@ export class Car {
       this.follow(dt, false);
       let grounded = false;
       for (let i = 0; i < 4; i++) if (this.vehicle!.wheelIsInContact(i)) grounded = true;
-      this.audio.update(dt, { speed: this.speed, throttle: this.throttle, slip: this.slip, grounded });
+      this.audio.update(dt, { speed: this.speed, throttle: this.throttle, slip: this.slip, grounded, rpm: this.train.rpm, gear: this.train.gear, redline: this.spec.redline });
       if (this.impact > 0) {
         this.audio.thud(this.impact);
         this.impact = 0;
@@ -858,23 +955,44 @@ export class Car {
     const left = !leaving && (k.has("KeyA") || k.has("ArrowLeft"));
     const right = !leaving && (k.has("KeyD") || k.has("ArrowRight"));
 
+    // what is under each wheel, and how well a tyre holds it in this weather
+    const snow = worldUniforms.uSnow.value;
+    const wet = worldUniforms.uWet.value;
+    let roll = 0;
+    let sum = 0;
+    for (let i = 0; i < 4; i++) {
+      const at = v.wheelIsInContact(i) ? v.wheelContactPoint(i, this.contact) : null;
+      const under = at ? terrain()!.underWheel(at.x, at.z) : ASPHALT;
+      this.mu[i] = gripOn(under, wet, snow) * this.spec.grip;
+      sum += this.mu[i]!;
+      roll += rollOn(under, snow) / 4;
+    }
+    this.grip = sum / 4;
+    const weight = this.spec.mass * 9.81;
+    const hold = this.grip * weight;
+
     let engine = 0;
     let brake = 0;
+    let stop = false;
     if (gas && !back) {
-      if (along < -0.5) brake = BRAKE;
-      else {
-        // the pull fades as the gears lengthen, and a governor closes the throttle over the last 15 km/h
-        const u = Math.max(along, 0) / TOP_SPEED;
-        engine = ENGINE * (1 - 0.45 * u) * THREE.MathUtils.clamp((1 - u) / 0.15, 0, 1);
-      }
+      if (along < -0.5) stop = true;
     } else if (back && !gas) {
-      if (along > 0.5) brake = BRAKE;
-      else engine = -REVERSE * Math.max(0, 1 - (Math.max(-along, 0) / REVERSE_TOP) ** 2);
-    } else if (gas && back) brake = BRAKE;
-    else brake = COAST;
-    if (leaving) brake = BRAKE;
+      if (along > 0.5) stop = true;
+      else engine = -Math.min(REVERSE, hold * 0.6) * Math.max(0, 1 - (Math.max(-along, 0) / REVERSE_TOP) ** 2);
+    } else if (gas && back) stop = true;
+    if (leaving) stop = true;
+    this.braking = stop && Math.abs(along) > 0.2;
+    // the pedal, shared by the wheels, and never past what the road takes: the anti-lock's work, which leaves the front tyres some grip to steer with
+    if (stop) brake = Math.min(BRAKE, (hold / 4) * 0.88);
+    const drive = this.train.step(h, along, gas && !back && !stop ? 1 : 0);
+    if (gas && !back && !stop) engine = drive;
+    // rolling along with neither pedal down: the engine and the tyres hold it back; at a crawl, enough to stand still on the hill
+    else if (!stop && engine === 0) brake = Math.abs(along) < 0.6 ? 700 : (-drive + roll * weight) / 4;
+    // more than the driven wheels can put down spins them; the car's traction control takes the rest away
+    const share = this.spec.drive === "awd" ? 1 : 0.55;
+    const spin = Math.abs(engine) / Math.max(hold * share, 1);
+    if (spin > 0.92 && !hand) engine *= 0.92 / spin;
 
-    // the lock narrows with speed, so a flick of the keys at 90 is a lane change, not a spin
     const steerIn = (left ? 1 : 0) - (right ? 1 : 0);
 
     // The slip angles: the car's sideways speed (towards its left, +x) against its forward speed — at
@@ -898,14 +1016,18 @@ export class Car {
 
     // sliding, the lock stays wide: countersteer needs the wheel
     const sliding = THREE.MathUtils.clamp((rear - 0.08) / 0.15, 0, 1);
-    const lock = STEER_FAST + (STEER_LOCK - STEER_FAST) / (1 + (Math.abs(along) / 9) * (1 - 0.7 * sliding));
+    // full lock at a crawl; at speed, the angle of the tightest circle the tyres can hold (v² / r = μ g) and a
+    // little over it: a held key takes the bend at the limit, and past it the front washes wide
+    const wheelbase = this.frontArm - this.rearArm;
+    const limit = Math.atan((wheelbase * this.grip * 9.81 * STEER_OVER) / Math.max(along * along, 1));
+    const lock = Math.min(STEER_LOCK, limit * (1 + 2 * sliding));
     // and the front wheels find the slide themselves: sliding, they point along the way the front of the
     // car is going (the countersteer a driver's hands would give), the keys steering about that; so the
     // fronts never fight the drift, and the assist below decides its angle
     const auto = along > 3 ? sliding * THREE.MathUtils.clamp(frontSlip, -0.6, 0.6) : 0;
     const want = auto + steerIn * lock * (1 - sliding);
     this.steer += (want - this.steer) * (1 - Math.exp(-STEER_RATE * h));
-    this.throttle = gas ? 1 : 0;
+    this.throttle = gas && !stop ? 1 : 0;
 
     // the handbrake is pulled over a few hundredths of a second, not in one step: the lever's travel
     this.hand += ((hand ? 1 : 0) - this.hand) * (1 - Math.exp(-(hand ? HAND_PULL : HAND_RELEASE) * h));
@@ -920,7 +1042,8 @@ export class Car {
 
     for (let i = 0; i < 4; i++) {
       const front = i < 2;
-      v.setWheelEngineForce(i, (ENGINE_SIGN * engine) / 4);
+      const driven = this.spec.drive === "awd" || engine < 0 ? 1 / 4 : (this.spec.drive === "fwd") === front ? 1 / 2 : 0;
+      v.setWheelEngineForce(i, ENGINE_SIGN * engine * driven * (front ? 1 : 1 - (pull > 0.01 ? pull : 0)));
       // the brake is an impulse cap per step: a force times the step
       // (at speed the handbrake only needs to break the rear tyres loose, not stop the car: DRIFT_HANDBRAKE)
       const b = !front && pull > 0.01 ? Math.max(brake, (along > 5 && !leaving ? DRIFT_HANDBRAKE : HANDBRAKE) * pull) : brake;
@@ -929,13 +1052,8 @@ export class Car {
       if (!front) {
         // less grip sideways, and a lower ceiling on all the grip the tyre has: past it, it slides
         v.setWheelSideFrictionStiffness(i, SIDE_STIFFNESS * this.rearGrip);
-        v.setWheelFrictionSlip(i, FRICTION_SLIP * (0.4 + 0.6 * this.rearGrip));
-      }
-    }
-    if (pull > 0.01) {
-      // the handbrake holds the rear wheels: no drive through them
-      v.setWheelEngineForce(2, ((ENGINE_SIGN * engine) / 4) * (1 - pull));
-      v.setWheelEngineForce(3, ((ENGINE_SIGN * engine) / 4) * (1 - pull));
+        v.setWheelFrictionSlip(i, this.mu[i]! * (0.4 + 0.6 * this.rearGrip));
+      } else v.setWheelFrictionSlip(i, this.mu[i]!);
     }
 
     // the way the car is going, and how fast that turns: the arc the drift is on
@@ -972,8 +1090,9 @@ export class Car {
 
     // how hard the rear tyres slide: the slip angle, a locked rear at speed, a hard stop
     const locked = hand && ground > 3 ? Math.min(ground / 12, 1) * 0.85 : 0;
-    const braking = brake === BRAKE && Math.abs(along) > 8 ? 0.3 : 0;
-    this.slip = Math.max(THREE.MathUtils.clamp((rear - 0.1) / 0.35, 0, 1) * Math.min(ground / 8, 1), locked, braking);
+    const braking = stop && Math.abs(along) > 8 ? 0.3 : 0;
+    const wheelspin = this.throttle && spin > 1.05 ? Math.min((spin - 1.05) * 0.8, 0.45) : 0;
+    this.slip = Math.max(THREE.MathUtils.clamp((rear - 0.1) / 0.35, 0, 1) * Math.min(ground / 8, 1), locked, braking, wheelspin);
 
     // air drag against the motion
     const sp = Math.hypot(lv.x, lv.y, lv.z);
@@ -984,7 +1103,7 @@ export class Car {
     // a drift on the gas carries its speed: the tyres' scrub is paid back along the way the car is going
     // (the handbrake's slide too, from the moment the tail steps out: the entry keeps its speed)
     if ((this.inDrift || (hand && rear > DRIFT_BETA)) && gas && sp > 3) {
-      const k = DRIFT_PUSH / sp;
+      const k = (DRIFT_PUSH * (this.spec.mass / 1500) * Math.min(this.grip, 1)) / sp;
       this.force.x += lv.x * k;
       this.force.z += lv.z * k;
     }
@@ -1062,6 +1181,7 @@ export class Car {
     this.rearGrip = 1;
     this.inDrift = false;
     this.hand = 0;
+    this.train.reset();
   }
 
   /** R: back on its wheels where it is, facing the way it was going */
@@ -1125,7 +1245,8 @@ export class Car {
     const night = worldUniforms.uNight.value;
     // driven, the lamps are lit — faintly by day (running lights), fully at night; parked, they are off
     const on = this.active ? 0.12 + 0.88 * night : 0;
-    for (const l of this.lamps) l.mat.emissiveIntensity = l.power * on;
+    // the brake lamps, at any hour: the brightest thing on the back of a car
+    for (const l of this.lamps) l.mat.emissiveIntensity = l.power * on + (l.rear && this.active && this.braking ? 6 : 0);
     this.spot.intensity = this.active ? 60 * night : 0;
     // the sky's reflection map, held by the car's own materials: the scene's is dimmed for stone and
     // plaster, and a metallic paint lit by that alone reads as a black hole in the street
@@ -1155,7 +1276,7 @@ export class Car {
     this.fwd.set(0, 0, 1).applyQuaternion(this.root.quaternion);
     const heading = Math.atan2(this.fwd.x, this.fwd.z);
     const speed = Math.abs(this.speed);
-    const fast = THREE.MathUtils.clamp(speed / TOP_SPEED, 0, 1);
+    const fast = THREE.MathUtils.clamp(speed / FAST, 0, 1);
     // follow the direction of travel: when reversing, the camera stays behind the nose's back; in a
     // drift it swings part way from the nose towards where the car is going, so the road ahead stays in view
     const swing = this.speed > 3 ? this.slipAngle * DRIFT_CAMERA : 0;
@@ -1308,6 +1429,10 @@ export class Car {
     const p = this.root.position;
     return {
       state: this.state,
+      id: this.spec.id,
+      gear: this.speed < -0.5 ? 0 : (this.train?.gear ?? 0) + 1,
+      rpm: this.train?.rpm ?? 0,
+      grip: this.grip,
       position: [p.x, p.y, p.z],
       heading: this.heading(),
       speed: this.speed,
@@ -1338,14 +1463,7 @@ export class Car {
     this.disposed = true;
     this.unlimit?.();
     this.listen(false);
-    this.root.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (!mesh.isMesh) return;
-      mesh.geometry.dispose();
-      const m = mesh.material as THREE.MeshStandardMaterial;
-      for (const t of [m.map, m.normalMap, m.roughnessMap, m.metalnessMap, m.emissiveMap]) t?.dispose();
-      m.dispose();
-    });
+    disposeTree(this.root);
     this.root.removeFromParent();
     this.marks.dispose();
     this.smoke.dispose();
@@ -1353,6 +1471,17 @@ export class Car {
     // the world is the engine's; the vehicle controller is ours
     if (this.vehicle && this.physics) this.physics.world.removeVehicleController(this.vehicle);
   }
+}
+
+function disposeTree(root: THREE.Object3D) {
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.geometry.dispose();
+    const m = mesh.material as THREE.MeshStandardMaterial;
+    for (const t of [m.map, m.normalMap, m.roughnessMap, m.metalnessMap, m.emissiveMap]) t?.dispose();
+    m.dispose();
+  });
 }
 
 /**
@@ -1406,14 +1535,14 @@ function lampMaterial(src: THREE.MeshStandardMaterial, front: boolean): THREE.Me
 }
 
 /** A model material as this renderer wants it: no transmission pass, glass that does not write depth. */
-function fitMaterial(src: THREE.Material): THREE.Material {
+function fitMaterial(src: THREE.Material, paint?: string): THREE.Material {
   const phys = src as THREE.MeshPhysicalMaterial;
   const std = src as THREE.MeshStandardMaterial;
-  // The paint. The model's is a near-black under a dark, half-clear film (`coat`), which in a city lit by a
+  // The paint, in the garage's colour. The Porsche's is a near-black under a dark, half-clear film (`coat`), which in a city lit by a
   // sky with no ground in its reflection map reads as a hole in the street, and at night as nothing at all:
-  // a GT silver instead, under a thinner, clear film for the gloss.
+  // GT silver instead, under a thinner, clear film for the gloss.
   if (src.name === "paint") {
-    std.color.set(PAINT);
+    if (paint) std.color.set(paint);
     std.metalness = 0.75;
   } else if (src.name === "coat") {
     std.color.set("#ffffff");

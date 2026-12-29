@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { LAMP_LIGHT, world } from "../render/uniforms";
 import { bakeLampMap, type LightSpec } from "./lamp-light";
 import { isRoad, type CityData } from "./osm-city";
+import { ASPHALT } from "./surface-map";
 import { setTerrain } from "./terrain";
 
 /**
@@ -225,6 +226,7 @@ export function placeLanterns(data: CityData): Lamp[] {
       walls.add({ a, b, len, top, n: [((b[1] - a[1]) / len) * s, (-(b[0] - a[0]) / len) * s] });
     }
   }
+  const lie = setTerrain(data);
   const land = new PolyGrid();
   for (const isl of data.islands) land.add(isl.outline);
   const roads = new RibbonGrid();
@@ -239,7 +241,7 @@ export function placeLanterns(data: CityData): Lamp[] {
       if (st.kind.startsWith("trunk")) trunks.add(a, b, st.width / 2);
     }
   /** Whether a post may stand here: on land or a bridge's deck, not in a house, not on a carriageway (its kerb strip allowed). */
-  const standable = (x: number, z: number) => (land.has(x, z) || decks.on(x, z, 0.1)) && !houses.has(x, z) && !roads.on(x, z, 0.45);
+  const standable = (x: number, z: number) => (land.has(x, z) || decks.on(x, z, 0.1)) && !houses.has(x, z) && !roads.on(x, z, 0.45) && (!data.roads || lie.surfaces.at(x, z) !== ASPHALT);
 
   const lamps: Lamp[] = [];
   const taken = new Map<string, Lamp[]>();

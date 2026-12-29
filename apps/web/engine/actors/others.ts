@@ -6,6 +6,9 @@ import type { System } from "../core/system";
 import { lookUrl } from "./looks";
 import { dressFigure, figureClips, figureLoader, GAIT, JUMP_POSE, measureClips, playClip, STOCK_CLIP_SPEEDS, type Clip, type ClipMeasure } from "./walker";
 
+/** what another player may be doing: a clip, or an emote there is no clip for yet, which shows them standing */
+export type Pose = Clip | "wave" | "sit";
+
 /**
  * The other players, as the presence server reports them (lib/presence.ts
  * carries the wire; components/EngineWorld.tsx hands each snapshot here).
@@ -60,7 +63,7 @@ export interface OtherPlayer {
   y: number;
   z: number;
   facing: number;
-  anim: Clip;
+  anim: Pose;
 }
 
 export interface OthersOptions {
@@ -92,7 +95,7 @@ interface Sample {
   y: number;
   z: number;
   facing: number;
-  anim: Clip;
+  anim: Pose;
 }
 
 class Figure {
@@ -115,7 +118,7 @@ class Figure {
   /** where the figure is drawn now (interpolated), and its facing */
   readonly pos = new THREE.Vector3();
   facing = 0;
-  anim: Clip = "idle";
+  anim: Pose = "idle";
   // the tag
   private readonly canvas = document.createElement("canvas");
   private readonly tagTexture: THREE.CanvasTexture;
@@ -357,7 +360,7 @@ export class Others implements System {
   }
 
   /** the figures, for the probes: where each is drawn now */
-  list(): { id: string; name: string; look: string; x: number; y: number; z: number; facing: number; anim: Clip }[] {
+  list(): { id: string; name: string; look: string; x: number; y: number; z: number; facing: number; anim: Pose }[] {
     const out = [];
     for (const f of this.figures.values()) out.push({ id: f.id, name: f.name, look: f.look, x: f.pos.x, y: f.pos.y, z: f.pos.z, facing: f.facing, anim: f.anim });
     return out;

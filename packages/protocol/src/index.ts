@@ -4,7 +4,8 @@
 export const LOOKS = ["remy", "eve", "ch02", "ch04", "ch09", "walker"] as const;
 export type Look = (typeof LOOKS)[number];
 
-export const ANIMS = ["idle", "walk", "run", "jump", "dance"] as const;
+/** `wave` and `sit` are posed by hand on the client; a client that has no pose for one shows the figure standing */
+export const ANIMS = ["idle", "walk", "run", "jump", "dance", "wave", "sit"] as const;
 export type Anim = (typeof ANIMS)[number];
 
 export interface PlayerState {

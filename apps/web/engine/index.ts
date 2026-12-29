@@ -241,7 +241,7 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
   scene.add(city.root);
   // the passers-by (actors/city-people.ts): `?crowd=0` empties the streets, `?light` too
   const crowdCount = url.has("light") ? 0 : Number(url.get("crowd") ?? opts.crowd ?? DEFAULT_CROWD) || 0;
-  const crowd = crowdCount > 0 ? new Crowd(renderer, data, camera, crowdCount, prepareActor) : null;
+  const crowd = crowdCount > 0 ? new Crowd(renderer, data, camera, crowdCount, prepareActor, city.street?.benches) : null;
   if (crowd) scene.add(crowd.root);
   const pipeline = new Pipeline(renderer, scene, camera, quality, sky, shadows);
   const mirrors = new Mirrors(renderer, scene, camera, quality, city, {

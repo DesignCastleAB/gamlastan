@@ -223,6 +223,14 @@ export class Emotes {
     this.turn("RightForeArm", "z", -(0.65 + 0.5 * swing) * r);
   }
 
+  /** Applied to the crowd's extra walk and idle frames while baking. */
+  holdUmbrella() {
+    for (const j of this.joints.values()) j.saved.copy(j.bone.quaternion);
+    this.applied = true;
+    this.turn("RightArm", "x", -0.38);
+    this.turn("RightForeArm", "x", -1.6);
+  }
+
   /** Turn a bone by `angle` about one of the figure's axes, on top of what the mixer gave it. */
   private turn(name: BoneName, axis: "x" | "y" | "z", angle: number) {
     const j = this.joints.get(name);

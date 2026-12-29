@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { Promenade } from "../../engine/actors/promenade";
+import { pointInPolygon } from "../../engine/city/roof-kit";
 import { shore, crowdLevel } from "../../engine/actors/city-audio";
 import type { CityData } from "../../engine/city/osm-city";
 
@@ -19,4 +21,26 @@ test("Stortorget quietens at night and in the rain and cannot be heard across to
   assert.ok(crowdLevel(5, 1, 0) < 0.5);
   assert.ok(crowdLevel(5, 0, 1) < 0.5);
   assert.equal(crowdLevel(115, 0, 0), 0);
+});
+
+test("pairs keep separate feet on the square, pause face to face, then walk on together", () => {
+  const ring = city.squares.find(s => s.name === "Stortorget")!.outline;
+  const left = { x: 0, z: 0, heading: 0 }, right = { ...left };
+  for (let i = 0; i < 5; i++) {
+    const group = new Promenade(i);
+    let stops = 0;
+    for (let frame = 0; frame < 3600; frame++) {
+      group.update(1 / 30, 0, 0);
+      group.pose(0, left);
+      assert.ok(pointInPolygon(left.x, left.z, ring));
+      if (group.members === 2) {
+        group.pose(1, right);
+        assert.ok(pointInPolygon(right.x, right.z, ring));
+        assert.ok(Math.hypot(left.x - right.x, left.z - right.z) > 1);
+        if (group.talking > 0.99) assert.ok(Math.cos(left.heading - right.heading) < -0.99);
+      }
+      if (!group.walking) stops++;
+    }
+    assert.ok(stops > 0 && group.distance > 50);
+  }
 });

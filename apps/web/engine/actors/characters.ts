@@ -1,12 +1,13 @@
 import * as THREE from "three";
 import { loadersFor } from "../core/loaders";
+import { Emotes } from "./emotes";
 import { LOOKS } from "./looks";
 
 /**
  * The street crowd's characters (actors/city-people.ts drives them).
  *
  * The registry below is the whole of what a passer-by can look like: the
- * same Mixamo figures a player can choose (actors/looks.ts), each picked by a
+ * everyday outfits among the Mixamo figures a player can choose (actors/looks.ts), each picked by a
  * hash so a passer-by keeps its face. Adding a character is a GLB in
  * `public/engine/` and a line in looks.ts.
  *
@@ -26,7 +27,8 @@ export interface CharacterEntry {
 }
 
 /** The crowd's looks, in the order a passer-by's hash picks from. */
-export const CHARACTERS: CharacterEntry[] = Object.entries(LOOKS).map(([name, url]) => ({ name, url }));
+export const CHARACTERS: CharacterEntry[] = (["remy", "eve", "ch02", "walker"] as const)
+  .map(name => ({ name, url: LOOKS[name] }));
 
 /** the Mixamo walk, played at 1×, covers this many metres a second (actors/walker.ts CLIP_WALK_SPEED) */
 const CLIP_WALK_SPEED = 1.55;
@@ -45,17 +47,18 @@ interface Baked {
 interface Look {
   name: string;
   meshes: THREE.InstancedMesh[];
-  /** per instance: x row A, y row B, z blend, w dim — shared by every part of the character */
+  /** per instance: x row A, y row B, z blend, w clothing tint — shared by every part of the character */
   bake: THREE.InstancedBufferAttribute;
   matrices: THREE.InstancedBufferAttribute;
-  clips: { idle: Baked; walk: Baked; sit: Baked | null };
+  clips: Record<string, Baked>;
+  hands: THREE.Vector3[];
   count: number;
 }
 
 const SKIN_HEAD = /* glsl */ `
 uniform highp sampler2D uBake;
 attribute vec4 iBake;
-varying float vBakeDim;
+varying vec2 vCloth;
 mat4 bakeBone(float row, float i) {
   ivec2 at = ivec2(int(i) * 4, int(row));
   return mat4(texelFetch(uBake, at, 0), texelFetch(uBake, at + ivec2(1, 0), 0), texelFetch(uBake, at + ivec2(2, 0), 0), texelFetch(uBake, at + ivec2(3, 0), 0));
@@ -69,24 +72,31 @@ mat4 bakeSkin() {
 }
 `;
 
-/** Skin in the vertex shader from the baked texture; dim in the fragment. */
+/** Skin in the vertex shader from the baked texture; tint clothing in the fragment. */
 function bakeShader(m: THREE.Material, uniforms: { uBake: { value: THREE.Texture } }, depth: boolean) {
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uBake = uniforms.uBake;
     shader.vertexShader = shader.vertexShader
       // the attributes three declares only for a SkinnedMesh
       .replace("#include <common>", `#include <common>\nattribute vec4 skinIndex;\nattribute vec4 skinWeight;\n${SKIN_HEAD}`)
-      .replace("#include <begin_vertex>", "mat4 bakeM = bakeSkin();\nvec3 transformed = (bakeM * vec4(position, 1.0)).xyz;\nvBakeDim = iBake.w;");
+      .replace("#include <begin_vertex>", "mat4 bakeM = bakeSkin();\nvec3 transformed = (bakeM * vec4(position, 1.0)).xyz;\nvCloth = vec2(iBake.w, transformed.y);");
     if (!depth) {
       shader.vertexShader = shader.vertexShader.replace(
         "#include <beginnormal_vertex>",
         "vec3 objectNormal = normalize(mat3(bakeSkin()) * vec3(normal));\n#ifdef USE_TANGENT\nvec3 objectTangent = vec3(tangent.xyz);\n#endif",
       );
       shader.fragmentShader = shader.fragmentShader
-        .replace("#include <common>", "#include <common>\nvarying float vBakeDim;")
-        // a person far from the camera, or one standing idle a long while, can be dimmed a little
-        .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb *= 1.0 - 0.55 * vBakeDim;");
-    } else shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vBakeDim;");
+        .replace("#include <common>", "#include <common>\nvarying vec2 vCloth;")
+        // A mask for the light shirt, dark knit and golden sweater. Keep skin and the head untouched.
+        .replace("#include <color_fragment>", `#include <color_fragment>
+          vec3 cloth = diffuseColor.rgb;
+          float chroma = max(cloth.r,max(cloth.g,cloth.b)) - min(cloth.r,min(cloth.g,cloth.b));
+          float neutral = 1.0 - smoothstep(0.035,0.085,chroma);
+          float gold = smoothstep(0.17,0.34,cloth.g) * (1.0-smoothstep(0.10,0.18,cloth.b)) * step(0.45,cloth.r);
+          float mask = max(neutral,gold) * smoothstep(0.85,0.97,vCloth.y) * (1.0-smoothstep(1.43,1.52,vCloth.y));
+          vec3 dye = vCloth.x < 0.33 ? vec3(0.23,0.52,0.59) : vCloth.x < 0.66 ? vec3(0.76,0.23,0.18) : vec3(0.26,0.33,0.65);
+          if (vCloth.x > 0.0) diffuseColor.rgb = mix(cloth,dye * max(0.14,cloth.r),mask);`);
+    } else shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec2 vCloth;");
   };
   m.customProgramCacheKey = () => (depth ? "baked-skin-depth" : "baked-skin");
 }
@@ -130,7 +140,15 @@ export class Characters {
     });
     const hips = scene.getObjectByName(scene.getObjectsByProperty("type", "Bone").find((b) => /Hips$/.test(b.name))?.name ?? "");
     const byName = new Map(clips.map((c) => [c.name, c]));
-    const order = ["idle", "walk", "sit"].filter((n) => byName.has(n));
+    const pose = new Emotes(scene);
+    pose.seat = "bench";
+    const hand = scene.getObjectsByProperty("type", "Bone").find(b => b.name.endsWith("RightHand"));
+    const hands: THREE.Vector3[] = [];
+    // Reuse the two clips for short additional poses, still one draw per body part.
+    byName.set("sit", byName.get("idle")!);
+    byName.set("shelter", byName.get("idle")!);
+    byName.set("rainWalk", byName.get("walk")!);
+    const order = ["idle", "walk", "sit", "shelter", "rainWalk"];
     if (hips) for (const n of order) fixHips(byName.get(n)!, hips.position);
 
     // the rows each clip takes
@@ -138,7 +156,7 @@ export class Characters {
     let rows = 0;
     for (const n of order) {
       const clip = byName.get(n)!;
-      const r = Math.max(2, Math.min(MAX_ROWS, Math.round(clip.duration * BAKE_FPS)));
+      const r = Math.max(2, Math.min(n === "idle" || n === "walk" ? MAX_ROWS : 20, Math.round(clip.duration * BAKE_FPS)));
       baked[n] = { rows: r, offset: rows, duration: clip.duration };
       rows += r;
     }
@@ -154,7 +172,10 @@ export class Characters {
       mixer.clipAction(clip).reset().play();
       for (let f = 0; f < b.rows; f++) {
         mixer.setTime((f / b.rows) * clip.duration);
+        if (n === "sit") pose.update(1, true, false);
+        if (n === "rainWalk" || n === "shelter") pose.holdUmbrella();
         scene.updateMatrixWorld(true);
+        if (hand && (n === "rainWalk" || n === "shelter")) hands[b.offset + f] = hand.getWorldPosition(new THREE.Vector3());
         skinned.forEach((s, k) => {
           s.skeleton.update();
           // what three's skinning makes of a vertex, with the mesh's own placement folded in
@@ -166,6 +187,7 @@ export class Characters {
             bm.toArray(data[k]!, ((b.offset + f) * bones + i) * 16);
           }
         });
+        pose.restore();
       }
     }
     mixer.stopAllAction();
@@ -211,7 +233,7 @@ export class Characters {
       this.root.add(mesh);
       return mesh;
     });
-    return { name: entry.name, meshes, bake, matrices, clips: { idle: baked.idle ?? baked.walk!, walk: baked.walk ?? baked.idle!, sit: baked.sit ?? null }, count: 0 };
+    return { name: entry.name, meshes, bake, matrices, clips: baked, hands, count: 0 };
   }
 
   /** how many characters there are to pick from (0 until loaded) */
@@ -226,21 +248,27 @@ export class Characters {
   /**
    * One person this frame: character `look` (any number; it wraps), standing
    * at `at` facing `heading`, walking or not; `t` its clip time (metres walked
-   * while walking, seconds otherwise), `dim` 0..1. False when that character
+   * while walking, seconds otherwise), `tint` 0..1. False when that character
    * is full: the person is not drawn.
    */
-  put(look: number, at: THREE.Vector3, heading: number, scale: number, walking: boolean, t: number, dim: number): boolean {
+  put(look: number, at: THREE.Vector3, heading: number, scale: number, walking: boolean, t: number, tint: number, sitting = false, grip?: THREE.Vector3): boolean {
     const l = this.looks[look % this.looks.length];
     if (!l || l.count >= CAPACITY) return false;
     const i = l.count++;
-    const clip = walking ? l.clips.walk : dim > 0.5 && l.clips.sit ? l.clips.sit : l.clips.idle;
+    const clip = l.clips[sitting ? "sit" : grip ? (walking ? "rainWalk" : "shelter") : walking ? "walk" : "idle"]!;
     const secs = walking ? t / CLIP_WALK_SPEED : t;
     const f = ((secs / clip.duration) % 1) * clip.rows;
     const r0 = Math.floor(f);
-    l.bake.setXYZW(i, clip.offset + r0, clip.offset + ((r0 + 1) % clip.rows), f - r0, dim);
+    l.bake.setXYZW(i, clip.offset + r0, clip.offset + ((r0 + 1) % clip.rows), f - r0, tint);
     this.q.setFromAxisAngle(this.up, heading);
     this.m.compose(at, this.q, this.s.set(scale, scale, scale));
     this.m.toArray(l.matrices.array, i * 16);
+    if (grip) {
+      const a = l.hands[clip.offset + r0], b = l.hands[clip.offset + ((r0 + 1) % clip.rows)];
+      if (a && b) grip.lerpVectors(a, b, f - r0);
+      else grip.set(-0.24, 1.2, 0.32);
+      grip.applyMatrix4(this.m);
+    }
     return true;
   }
 

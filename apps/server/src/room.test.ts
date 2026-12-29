@@ -279,3 +279,21 @@ test("a registered name is numbered for guests and kept for its account; welcome
   // an unregistered name is untouched
   assert.equal(joinOk(room, "Erik").player.name, "Erik");
 });
+
+test("driving at road speed is broadcast with the model, walking keeps the foot limit", () => {
+  const { room, clock } = makeRoom();
+  const { id } = joinOk(room, "Mira");
+  const pose = { x: 0, y: 1, z: 0, facing: 0, anim: "idle" as const };
+  room.onState(id, pose);
+  clock.advance(1000);
+  assert.ok(room.onState(id, { ...pose, vehicle: "stad", x: 30 }));
+  assert.equal(room.tick().players[0]!.vehicle, "stad");
+  assert.equal(joinOk(room, "Leo").conn.of("welcome")[0]!.players[0]!.vehicle, "stad");
+  clock.advance(1000);
+  assert.equal(room.onState(id, { ...pose, vehicle: "stad", x: 100 }), false);
+  assert.equal(room.get(id)!.x, 30);
+  assert.ok(room.onState(id, { ...pose, x: 30 }));
+  assert.equal(room.tick().players[0]!.vehicle, undefined);
+  clock.advance(1000);
+  assert.equal(room.onState(id, { ...pose, x: 60 }), false);
+});

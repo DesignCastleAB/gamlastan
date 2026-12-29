@@ -41,7 +41,7 @@ export interface PresenceOptions {
 }
 
 export interface Presence {
-  sendState(s: { x: number; y: number; z: number; facing: number; anim: Anim }): void;
+  sendState(s: { x: number; y: number; z: number; facing: number; anim: Anim; vehicle?: string }): void;
   sendChat(text: string): void;
   /** the server's clock, as near as the pings can tell; ours until the first pong */
   serverNow(): number;
@@ -149,6 +149,7 @@ export function connectPresence(o: PresenceOptions): Presence {
               known.z = p.z;
               known.facing = p.f;
               known.anim = p.a;
+              known.vehicle = p.vehicle;
             }
           }
           o.onSnapshot(msg.players, msg.at);
@@ -200,7 +201,7 @@ export function connectPresence(o: PresenceOptions): Presence {
   open();
 
   return {
-    sendState: (s) => send({ t: "state", x: s.x, y: s.y, z: s.z, facing: s.facing, anim: s.anim }),
+    sendState: (s) => send({ t: "state", x: s.x, y: s.y, z: s.z, facing: s.facing, anim: s.anim, vehicle: s.vehicle }),
     sendChat: (text) => send({ t: "chat", text }),
     serverNow: () => Date.now() + offset,
     get id() {

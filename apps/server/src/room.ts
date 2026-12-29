@@ -26,6 +26,7 @@ export type JoinResult =
   | { ok: false; reason: ErrorReason };
 
 export interface StateMsg {
+  vehicle?: string;
   x: number;
   y: number;
   z: number;
@@ -170,13 +171,16 @@ export class Room {
     // has necessarily adopted yet.
     const dt = Math.max((at - entry.lastAt) / 1000, 1 / LIMITS.statePerSecond);
     const dist = Math.hypot(msg.x - entry.lastX, msg.z - entry.lastZ);
-    const tooFast = entry.anchored && dist / dt > LIMITS.maxSpeed;
+    const speedLimit = msg.vehicle ? LIMITS.maxDriveSpeed : LIMITS.maxSpeed;
+    const tooFast = entry.anchored && dist / dt > speedLimit;
 
     entry.state.facing = msg.facing;
     entry.state.anim = msg.anim;
     entry.state.y = msg.y;
     if (tooFast) return false;
 
+    if (msg.vehicle) entry.state.vehicle = msg.vehicle;
+    else delete entry.state.vehicle;
     entry.anchored = true;
     entry.state.x = msg.x;
     entry.state.z = msg.z;
@@ -215,7 +219,7 @@ export class Room {
   tick(): ServerMsg & { t: "snapshot" } {
     const players: SnapshotPlayer[] = [];
     for (const { state } of this.players.values()) {
-      players.push({ id: state.id, x: state.x, y: state.y, z: state.z, f: state.facing, a: state.anim });
+      players.push({ id: state.id, x: state.x, y: state.y, z: state.z, f: state.facing, a: state.anim, ...(state.vehicle ? { vehicle: state.vehicle } : {}) });
     }
     const msg = { t: "snapshot" as const, at: this.now(), players };
     this.broadcast(msg);

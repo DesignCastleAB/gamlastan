@@ -8,7 +8,12 @@ export type Look = (typeof LOOKS)[number];
 export const ANIMS = ["idle", "walk", "run", "jump", "dance", "wave", "sit"] as const;
 export type Anim = (typeof ANIMS)[number];
 
+/** Garage identifiers only. Local clients resolve models from their own catalogue. */
+export const VEHICLES = ["porsche-911", "stad", "kombi"] as const;
+const vehicleOk = (v: unknown) => v === undefined || (typeof v === "string" && (VEHICLES as readonly string[]).includes(v));
+
 export interface PlayerState {
+  vehicle?: string;
   id: string;
   name: string;
   look: Look;
@@ -25,11 +30,11 @@ export interface PlayerState {
 export type ClientMsg =
   /** `token` is a session from /auth/verify; with it the account's name replaces `name` */
   | { t: "join"; name: string; look: Look; token?: string }
-  | { t: "state"; x: number; y: number; z: number; facing: number; anim: Anim }
+  | { t: "state"; x: number; y: number; z: number; facing: number; anim: Anim; vehicle?: string }
   | { t: "chat"; text: string }
   | { t: "ping"; at: number };
 
-export type SnapshotPlayer = { id: string; x: number; y: number; z: number; f: number; a: Anim };
+export type SnapshotPlayer = { id: string; x: number; y: number; z: number; f: number; a: Anim; vehicle?: string };
 
 export type ErrorReason = "full" | "bad-name" | "bad-look" | "bad-message" | "rate";
 
@@ -52,6 +57,7 @@ export const LIMITS = {
   chatPer10s: 5,
   statePerSecond: 30,
   maxSpeed: 12 /* m/s */,
+  maxDriveSpeed: 43 /* m/s, including headroom above the fastest car at 130 km/h */,
   roomCap: 50,
   tickHz: 15,
   heartbeatMs: 10_000,
@@ -116,13 +122,13 @@ function isPlayerState(v: unknown): v is PlayerState {
     isNum(v.y) &&
     isNum(v.z) &&
     isNum(v.facing) &&
-    isAnim(v.anim) &&
+    isAnim(v.anim) && vehicleOk(v.vehicle) &&
     typeof v.account === "boolean"
   );
 }
 
 function isSnapshotPlayer(v: unknown): v is SnapshotPlayer {
-  return isObj(v) && isStr(v.id) && isNum(v.x) && isNum(v.y) && isNum(v.z) && isNum(v.f) && isAnim(v.a);
+  return isObj(v) && isStr(v.id) && isNum(v.x) && isNum(v.y) && isNum(v.z) && isNum(v.f) && isAnim(v.a) && vehicleOk(v.vehicle);
 }
 
 const ERROR_REASONS: readonly string[] = ["full", "bad-name", "bad-look", "bad-message", "rate"];
@@ -137,8 +143,9 @@ export function validate(v: unknown): ClientMsg | ServerMsg | null {
       if (v.token !== undefined && !isStr(v.token)) return null;
       return isStr(v.token) ? { t: "join", name: v.name, look: v.look, token: v.token } : { t: "join", name: v.name, look: v.look };
     case "state":
+      if (!vehicleOk(v.vehicle)) return null;
       return isNum(v.x) && isNum(v.y) && isNum(v.z) && isNum(v.facing) && isAnim(v.anim)
-        ? { t: "state", x: v.x, y: v.y, z: v.z, facing: v.facing, anim: v.anim }
+        ? { t: "state", x: v.x, y: v.y, z: v.z, facing: v.facing, anim: v.anim, ...(typeof v.vehicle === "string" ? { vehicle: v.vehicle } : {}) }
         : null;
     case "chat":
       if (!isStr(v.text)) return null;

@@ -223,7 +223,7 @@ export function EngineWorld() {
           const known = roster.get(p.id);
           // someone the join message has not yet announced is drawn once it has
           if (!known) continue;
-          out.push({ id: p.id, name: known.name, look: known.look, x: p.x, y: p.y, z: p.z, facing: p.f, anim: p.a });
+          out.push({ id: p.id, name: known.name, look: known.look, x: p.x, y: p.y, z: p.z, facing: p.f, anim: p.a, vehicle: p.vehicle });
         }
         engine.setOthers(out, at, presence.serverNow());
       },
@@ -237,12 +237,12 @@ export function EngineWorld() {
     const others = () => {
       const me = presence.id;
       const out = [];
-      for (const p of roster.values()) if (p.id !== me) out.push({ id: p.id, name: p.name, look: p.look, x: p.x, y: p.y, z: p.z, facing: p.facing, anim: p.anim });
+      for (const p of roster.values()) if (p.id !== me) out.push({ id: p.id, name: p.name, look: p.look, x: p.x, y: p.y, z: p.z, facing: p.facing, anim: p.anim, vehicle: p.vehicle });
       return out;
     };
 
     // the walker's own state, fifteen times a second when it has changed, and now and then regardless
-    let sent: { x: number; y: number; z: number; facing: number; anim: string; at: number } | null = null;
+    let sent: { x: number; y: number; z: number; facing: number; anim: string; vehicle?: string; at: number } | null = null;
     const stateEvery = window.setInterval(() => {
       if (!presence.id) return;
       const s = engine.self();
@@ -251,6 +251,7 @@ export function EngineWorld() {
       const changed =
         !sent ||
         s.anim !== sent.anim ||
+        s.vehicle !== sent.vehicle ||
         Math.abs(s.x - sent.x) > MOVED_M ||
         Math.abs(s.y - sent.y) > MOVED_M ||
         Math.abs(s.z - sent.z) > MOVED_M ||

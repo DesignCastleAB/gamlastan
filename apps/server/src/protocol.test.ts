@@ -70,3 +70,13 @@ test("decode keeps a join token and welcome's name and account", () => {
   assert.notEqual(decode(joined(',"account":false')), null);
   assert.equal(decode(joined("")), null);
 });
+
+test("vehicle IDs round-trip through presence without changing on-foot messages", () => {
+  const state = { t: "state", x: 2, y: 3, z: 4, facing: 1, anim: "idle" } as const;
+  assert.deepEqual(decode(encode(state)), state);
+  const car = { ...state, vehicle: "porsche-911" };
+  assert.deepEqual(decode(encode(car)), car);
+  assert.equal(decode(encode({ ...state, vehicle: "unlisted" })), null);
+  const snapshot = { t: "snapshot", at: 1, players: [{ id: "p", x: 0, y: 0, z: 0, f: 0, a: "idle", vehicle: "kombi" }] } as const;
+  assert.deepEqual(decode(JSON.stringify(snapshot)), snapshot);
+});

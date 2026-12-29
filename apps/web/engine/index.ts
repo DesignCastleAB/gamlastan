@@ -132,6 +132,7 @@ export interface Engine {
 }
 
 export interface PlayerPose {
+  vehicle?: string;
   x: number;
   y: number;
   z: number;
@@ -289,7 +290,7 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
   const walker = new Walker({ onStep: sound.step.bind(sound), scene, camera, canvas, renderer, data, prepare: prepareActor, physics: cityPhysics, limitShadow, model: opts.model, name: opts.name, sitSpot, onClick: tagClick });
   // and a car to drive, if the engine was given one: E beside it gets in, C from the map (or `?drive=1`) goes straight to it
   // and everyone else in the room, as the presence server reports them (actors/others.ts)
-  const others = new Others({ scene, camera, renderer, data, prepare: prepareActor, limitShadow, sitSpot });
+  const others = new Others({ garage: opts.garage, scene, camera, renderer, data, prepare: prepareActor, limitShadow, sitSpot });
   const first = opts.garage ? pickCar(opts.garage, url.get("car") ?? opts.car ?? null) : null;
   const car = first ? new Car({ spec: first, stepped: () => props?.update(), scene, camera, canvas, renderer, prepare: prepareActor, physics: cityPhysics, limitShadow, soft }) : null;
   if (pipeline.air) pipeline.air.beam = () => car?.beam ?? null;
@@ -431,16 +432,21 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
   const parkToMap = async () => {
     if (!car?.active || switching) return;
     switching = true;
-    await car.leave();
-    car.restoreFov();
-    toOrbit(car.position.clone());
-    camera.updateProjectionMatrix();
-    shadows.resize();
-    switching = false;
+    try {
+      const { door, heading } = await car.leave();
+      car.restoreFov();
+      await walker.enter(door, heading);
+      walker.exit(true);
+      toOrbit(car.position.clone());
+      camera.updateProjectionMatrix();
+      shadows.resize();
+    } finally {
+      switching = false;
+    }
   };
   /** is the walker standing near enough to the car to get in */
   const byCar = () => {
-    if (!walker.active || !car?.loaded || car.active) return false;
+    if (!walker.active || !car?.loaded || !car.root.visible || car.active) return false;
     const { x, z } = walker.feet;
     return Math.hypot(x - car.position.x, z - car.position.z) < REACH;
   };
@@ -614,9 +620,10 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
     // the others hear the player from where they stand; over the map, from the camera
     others.update(dt, walker.active ? walker.feet : camera.position, !walker.photoMode);
     // the car steps the physics itself while driven; parked, it only keeps its lamps and pose
+    if (car?.loaded) car.showParked(car.active || !others.drivingNear(car.position));
     car?.update(dt);
     sound.update(engine.focus, camera, engine.mode);
-    updateContacts(walker, car);
+    updateContacts(walker, car?.root.visible ? car : null);
     glideOver(dt);
     fly(now);
     if (!walker.active && !car?.active) {
@@ -705,14 +712,15 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
       return car ? Object.assign(car.info, { press: (code: string, down: boolean) => car.press(code, down), teleport: (x: number, z: number, heading?: number) => car.teleport(x, z, heading), groundAt: (x: number, z: number, from?: number) => car.groundAt(x, z, from) }) : null;
     },
     credits() {
-      return car?.loaded && car.spec.credit ? [car.spec.credit] : [];
+      const credits = others.credits();
+      if (car?.loaded && car.spec.credit) credits.add(car.spec.credit);
+      return [...credits];
     },
     self() {
       if (car?.active) {
         const { position, heading } = car.info;
         const [x, y, z] = position;
-        // at the wheel: the car's seat, idling (a seated clip comes later)
-        return { x, y, z, facing: heading, anim: "idle" };
+        return { x, y, z, facing: heading, anim: "idle", vehicle: car.spec.id };
       }
       const info = walker.info;
       // not yet in the world: nothing to report until the figure has stood somewhere

@@ -1,6 +1,6 @@
 import type RAPIER_NS from "@dimforge/rapier3d-compat";
 import * as THREE from "three";
-import { loadersFor } from "../core/loaders";
+import { loadCarModel, disposeTree } from "./vehicle-asset";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { ROAD_LIFT } from "../city/roads";
 import { ASPHALT } from "../city/surface-map";
@@ -10,7 +10,6 @@ import { CAMERA_CAST } from "../physics/furniture";
 import { world as worldUniforms } from "../render/uniforms";
 import { CarAudio, type CarAudioState } from "./car-audio";
 import { SkidMarks, TyreSmoke } from "./car-fx";
-import { carScene, type Shape } from "./car-model";
 import { Drivetrain, gripOn, rollOn } from "./drivetrain";
 import type { CarSpec } from "./garage";
 
@@ -83,8 +82,6 @@ const MAX_STEPS = 6;
 
 /** the centre of mass, in the car's frame (origin mid-car, wheels' bottom at about y = -0.63): low, for stability */
 const COM = { x: 0, y: -0.26, z: -0.1 };
-/** where a model's wheels touch the road, in its own frame */
-const FLOOR = -0.63;
 const HALF_Y_AT = 0.02;
 
 /**
@@ -412,6 +409,12 @@ export class Car {
   get position(): THREE.Vector3 {
     return this.root.position;
   }
+  /** A parked car yields its bay to a visiting driver, including its collider. */
+  showParked(show: boolean) {
+    if (this.root.visible === show) return;
+    this.root.visible = show;
+    this.chassis?.setEnabled(show);
+  }
   get halfExtents() {
     return this.half;
   }
@@ -499,7 +502,7 @@ export class Car {
 
   private async load() {
     const t0 = performance.now();
-    const [physics, scene] = await Promise.all([this.o.physics(), this.fetch(this.spec)]);
+    const [physics, scene] = await Promise.all([this.o.physics(), loadCarModel(this.o.renderer, this.spec)]);
     if (this.disposed) return;
     this.physics = physics;
     this.R = physics.R;
@@ -507,49 +510,6 @@ export class Car {
     this.build(PARK.x, PARK.z, PARK.heading);
     this.model.visible = true;
     console.info(`[car] ${this.spec.id} ready in ${(performance.now() - t0).toFixed(0)} ms; wheels ${this.wheels.map((w) => `(${w.hub.toArray().map((v) => v.toFixed(2))}) r${w.radius.toFixed(3)}`).join(" ")}`);
-  }
-
-  /** The car's model in the engine's frame: metres, facing +z, its wheels' bottoms at FLOOR, mid-car over the origin. */
-  private async fetch(spec: CarSpec): Promise<THREE.Object3D> {
-    if (spec.model.startsWith("builtin:")) return carScene(spec.model.slice(8) as Shape, spec.paint ?? "#8b9095");
-    const gltf = await loadersFor(this.o.renderer).models.loadAsync(spec.model);
-    const root = new THREE.Group();
-    const inner = gltf.scene;
-    if (spec.scale) inner.scale.multiplyScalar(spec.scale);
-    if (spec.turn) inner.rotation.y += THREE.MathUtils.degToRad(spec.turn);
-    root.add(inner);
-    // the model's own names, put into the engine's: its wheels in two groups, its materials by what they are
-    if (spec.wheels)
-      for (const [axle, names] of [["wheels.front", spec.wheels.front], ["wheels.rear", spec.wheels.rear]] as const) {
-        const g = new THREE.Group();
-        g.name = axle;
-        root.add(g);
-        root.updateMatrixWorld(true);
-        for (const n of names) {
-          const node = inner.getObjectByName(n) ?? inner.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(n));
-          if (node) g.attach(node);
-        }
-      }
-    if (spec.materials)
-      root.traverse((o) => {
-        const m = (o as THREE.Mesh).material as THREE.Material | undefined;
-        if (!m) return;
-        if (spec.materials!.paint?.includes(m.name)) m.name = "paint";
-        else if (spec.materials!.lamps?.includes(m.name)) m.name = "lights";
-        else if (spec.materials!.rubber?.includes(m.name)) m.name = "rubber";
-      });
-    // stood on its wheels, for a model with another origin
-    if (spec.wheels || spec.scale || spec.turn) {
-      root.updateMatrixWorld(true);
-      const box = new THREE.Box3();
-      for (const n of ["wheels.front", "wheels.rear"]) {
-        const g = root.getObjectByName(n) ?? root.getObjectByName(n.replace(".", ""));
-        if (g) box.expandByObject(g);
-      }
-      const all = new THREE.Box3().setFromObject(root);
-      if (!box.isEmpty()) root.position.set(-(all.min.x + all.max.x) / 2, FLOOR - box.min.y, -(all.min.z + all.max.z) / 2);
-    }
-    return root;
   }
 
   /**
@@ -560,7 +520,7 @@ export class Car {
   async change(spec: CarSpec): Promise<void> {
     if (spec.id === this.spec.id || this.disposed) return;
     await this.preload();
-    const scene = await this.fetch(spec);
+    const scene = await loadCarModel(this.o.renderer, spec);
     if (this.disposed) return;
     const p = this.body!.translation();
     const h = this.heading();
@@ -1484,17 +1444,6 @@ export class Car {
     // the world is the engine's; the vehicle controller is ours
     if (this.vehicle && this.physics) this.physics.world.removeVehicleController(this.vehicle);
   }
-}
-
-function disposeTree(root: THREE.Object3D) {
-  root.traverse((o) => {
-    const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    mesh.geometry.dispose();
-    const m = mesh.material as THREE.MeshStandardMaterial;
-    for (const t of [m.map, m.normalMap, m.roughnessMap, m.metalnessMap, m.emissiveMap]) t?.dispose();
-    m.dispose();
-  });
 }
 
 /**

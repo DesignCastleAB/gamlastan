@@ -4,6 +4,8 @@ import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils.j
 import type { CityData } from "../city/osm-city";
 import { walkHeight, type HeightAt } from "../city/walk-height";
 import type { System } from "../core/system";
+import { loadCarModel, disposeTree } from "./vehicle-asset";
+import type { Garage, CarSpec } from "./garage";
 import { Emotes } from "./emotes";
 import type { SitSpot } from "./sit-spots";
 import { lookUrl } from "./looks";
@@ -66,6 +68,7 @@ const EARSHOT = 30;
 
 /** what one player is, on the wire and in the square */
 export interface OtherPlayer {
+  vehicle?: string;
   id: string;
   name: string;
   look: string;
@@ -77,6 +80,7 @@ export interface OtherPlayer {
 }
 
 export interface OthersOptions {
+  garage?: Garage;
   sitSpot?: (x: number, z: number) => SitSpot | null;
   scene: THREE.Scene;
   camera: THREE.Camera;
@@ -101,6 +105,7 @@ interface LookAsset {
 }
 
 interface Sample {
+  vehicle?: string;
   at: number;
   x: number;
   y: number;
@@ -114,6 +119,9 @@ class Figure {
   look: string;
   /** the clone and its mixer, once the look has loaded */
   private model: THREE.Object3D | null = null;
+  vehicle?: string;
+  requested?: string;
+  car?: THREE.Object3D;
   private mixer: THREE.AnimationMixer | null = null;
   private readonly actions = new Map<Clip, THREE.AnimationAction>();
   private readonly weights: Record<Clip, number> = { idle: 1, walk: 0, run: 0, jump: 0, dance: 0 };
@@ -210,6 +218,7 @@ class Figure {
     if (stale || n === 1 || t >= newest.at) {
       this.pos.set(newest.x, newest.y, newest.z);
       this.facing = newest.facing;
+      this.vehicle = newest.vehicle;
       this.anim = stale ? "idle" : newest.anim;
       return;
     }
@@ -219,6 +228,7 @@ class Figure {
     if (i === 0) {
       this.pos.set(b.x, b.y, b.z);
       this.facing = b.facing;
+      this.vehicle = b.vehicle;
       this.anim = b.anim;
       return;
     }
@@ -229,11 +239,21 @@ class Figure {
     let d = b.facing - a.facing;
     d = Math.atan2(Math.sin(d), Math.cos(d));
     this.facing = a.facing + d * u;
+    this.vehicle = u < 0.5 ? a.vehicle : b.vehicle;
     this.anim = u < 0.5 ? a.anim : b.anim;
   }
 
   /** Pose the figure for this frame: at `pos`, facing `facing`, its legs keeping pace with the ground it covers. */
   animate(dt: number, heightAt: HeightAt, sitSpot: OthersOptions["sitSpot"]) {
+    if (this.model) this.model.visible = !this.car;
+    if (this.car) {
+      this.prev.copy(this.pos);
+      this.root.position.copy(this.pos);
+      this.root.rotation.y = this.facing;
+      this.tag.position.y = 1.3;
+      return;
+    }
+    this.tag.position.y = (this.asset?.height ?? 1.76) + 0.15;
     // a laggy or badly reported height is set down on the city's ground
     const ground = heightAt(this.pos.x, this.pos.z);
     if (Math.abs(this.pos.y - ground) > GROUND_SLACK) this.pos.y = ground;
@@ -388,6 +408,7 @@ export class Others implements System {
   private readonly figures = new Map<string, Figure>();
   private readonly looks = new Map<string, Promise<LookAsset | null>>();
   private readonly assets: LookAsset[] = [];
+  private readonly vehicles = new Map<string, Promise<THREE.Object3D | null>>();
   private readonly heightAt: HeightAt;
   private disposed = false;
   /** server time minus performance.now(), smoothed from the snapshots' arrival when no clock is given */
@@ -408,6 +429,53 @@ export class Others implements System {
 
   count(): number {
     return this.figures.size;
+  }
+
+  /** Every garage initially parks in the same bay on Skeppsbron. */
+  drivingNear(p: THREE.Vector3) {
+    for (const f of this.figures.values()) {
+      if (f.car && f.pos.distanceToSquared(p) < 4.8 ** 2) return true;
+    }
+    return false;
+  }
+
+  credits() {
+    const credits = new Set<string>();
+    for (const f of this.figures.values()) {
+      if (!f.car) continue;
+      const credit = this.o.garage?.cars.find(c => c.id === f.vehicle)?.credit;
+      if (credit) credits.add(credit);
+    }
+    return credits;
+  }
+
+  /** Share one model per car type. A delayed load must never replace a later choice. */
+  private async vehicle(f: Figure, spec: CarSpec) {
+    let source = this.vehicles.get(spec.id);
+    if (!source) {
+      source = loadCarModel(this.o.renderer, spec).then(model => {
+        if (this.disposed) {
+          disposeTree(model);
+          return null;
+        }
+        const prepared = new Set<THREE.Material>();
+        model.traverse(o => {
+          if (!(o instanceof THREE.Mesh)) return;
+          o.receiveShadow = o.castShadow = true;
+          for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+            if (!prepared.has(m)) this.o.prepare(m);
+            prepared.add(m);
+          }
+        });
+        return model;
+      }).catch(() => null);
+      this.vehicles.set(spec.id, source);
+    }
+    const model = await source;
+    if (!model || this.disposed || this.figures.get(f.id) !== f || f.requested !== spec.id || f.car) return;
+    f.car = model.clone();
+    f.car.name = "vehicle:" + spec.id;
+    f.root.add(f.car);
   }
 
   /** the figures, for the probes: where each is drawn now */
@@ -440,7 +508,7 @@ export class Others implements System {
           if (asset && !this.disposed && this.figures.get(p.id) === made) made.dress(asset, this.o.limitShadow);
         });
       }
-      f.push({ at, x: p.x, y: p.y, z: p.z, facing: p.facing, anim: p.anim }, now);
+      f.push({ at, vehicle: p.vehicle, x: p.x, y: p.y, z: p.z, facing: p.facing, anim: p.anim }, now);
     }
     for (const [id, f] of this.figures) {
       if (seen.has(id)) continue;
@@ -493,6 +561,13 @@ export class Others implements System {
     else this.ear.copy(this.camPos);
     for (const f of this.figures.values()) {
       f.sample(t, now - f.heard > STALE_MS);
+      if (f.requested !== f.vehicle) {
+        f.requested = f.vehicle;
+        f.car?.removeFromParent();
+        f.car = undefined;
+        const spec = this.o.garage?.cars.find(c => c.id === f.vehicle);
+        if (spec) void this.vehicle(f, spec);
+      }
       f.animate(dt, this.heightAt, this.o.sitSpot);
       if (showTags) f.tagFor(this.camPos.distanceTo(f.pos), this.ear.distanceTo(f.pos), now);
       else f.tag.visible = false;
@@ -557,6 +632,10 @@ export class Others implements System {
     }
     this.assets.length = 0;
     this.looks.clear();
+    for (const pending of this.vehicles.values()) void pending.then(model => {
+      if (model) disposeTree(model);
+    });
+    this.vehicles.clear();
     this.root.removeFromParent();
   }
 }

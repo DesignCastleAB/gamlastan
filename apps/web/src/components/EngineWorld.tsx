@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createEngine, type Engine } from "@engine/index";
 import type { CityData } from "@engine/city/osm-city";
 import { lookUrl } from "@engine/actors/looks";
@@ -14,6 +14,8 @@ import { perf } from "@/lib/perf";
 import { connectPresence, type PresenceStatus } from "@/lib/presence";
 import { useAuth } from "@/store/auth";
 import { CityMinimap } from "./CityMinimap";
+import { CityLoading } from "./CityLoading";
+import { Hud } from "./Hud";
 
 declare global {
   interface Window {
@@ -70,16 +72,42 @@ function connectionOf(status: PresenceStatus, attempt: number): GameState["conne
 export function EngineWorld() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const credits = useRef<HTMLDivElement>(null);
+  const overlays = useRef<HTMLDivElement>(null);
   const hint = useRef<HTMLDivElement>(null);
   const dash = useRef<HTMLDivElement>(null);
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
 
   useEffect(() => {
+    // Let the loading screen paint. Strict Mode's first mount is cancelled
+    // before it builds a second city and starts a second set of downloads.
+    let dispose: (() => void) | undefined;
+    const frame = requestAnimationFrame(() => {
+      try {
+        dispose = mount();
+      } catch (e) {
+        failed(e);
+      }
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      dispose?.();
+    };
+  }, []);
+
+  function failed(e: unknown) {
+    console.error("[city] Could not start", e);
+    setError(e instanceof Error ? e : new Error(String(e)));
+  }
+
+  function mount() {
     if (!canvas.current) return;
     const { name, look } = useGame.getState();
     const engine = createEngine(canvas.current, {
       gamlaStan: gamlaStanJson as unknown as CityData,
       roads: roadsJson as unknown as RoadsData,
       garage: carsJson as unknown as Garage,
+      onLoadError: failed,
       car: lastCar(),
       onCar: (id) => {
         try {
@@ -93,9 +121,15 @@ export function EngineWorld() {
     });
 
     let frameMs = 16.7;
+    let started = false;
     let lastHint: string | null = null;
     const off = engine.onStatus((s) => {
       frameMs = s.frameMs;
+      if (!started && engine.ready) {
+        started = true;
+        setReady(true);
+      }
+      if (overlays.current && overlays.current.hidden !== engine.photoMode) overlays.current.hidden = engine.photoMode;
       // the key to press where the walker stands (the car's door, the driver's seat)
       if (s.hint !== lastHint && hint.current) {
         lastHint = s.hint;
@@ -141,7 +175,13 @@ export function EngineWorld() {
     // the room: everyone else in the square, over the presence server (lib/presence.ts)
     const game = useGame.getState();
     const roster = new Map<string, PlayerState>();
-    const toStore = () => game.setPlayers([...roster.values()].map((p) => ({ id: p.id, name: p.name, look: p.look })));
+    const toStore = () => {
+      // The server sends only the other players. The HUD includes us, too.
+      const { selfId, name, look } = useGame.getState();
+      const players = [...roster.values()].map((p) => ({ id: p.id, name: p.name, look: p.look }));
+      if (selfId) players.unshift({ id: selfId, name, look });
+      game.setPlayers(players);
+    };
     const presence = connectPresence({
       name,
       look: look as WireLook,
@@ -162,10 +202,10 @@ export function EngineWorld() {
       onWelcome: ({ id, name: roomName, players }) => {
         roster.clear();
         for (const p of players) roster.set(p.id, p);
-        toStore();
         // the room may have numbered us, or used the account's name: the HUD follows
         if (roomName !== useGame.getState().name) useGame.getState().setName(roomName);
         useGame.getState().setConnection("online", id);
+        toStore();
         useGame.getState().setSender((text) => presence.sendChat(text));
         engine.setOthers(others(), presence.serverNow(), presence.serverNow());
       },
@@ -233,20 +273,24 @@ export function EngineWorld() {
       delete window.__engine;
       delete window.__game;
     };
-  }, []);
+  }
 
   return (
     <>
       <canvas ref={canvas} style={{ position: "fixed", inset: 0, width: "100%", height: "100%", display: "block" }} />
       <div ref={credits} className="city-credits" />
-      <div ref={hint} className="city-hint" />
-      <div ref={dash} className="city-dash" hidden>
-        <b data-v="speed">0</b>
-        <span>km/h</span>
-        <i data-v="gear">D1</i>
-        <em data-v="limit" hidden />
+      <div ref={overlays}>
+        <div ref={hint} className="city-hint" />
+        <div ref={dash} className="city-dash" hidden>
+          <b data-v="speed">0</b>
+          <span>km/h</span>
+          <i data-v="gear">D1</i>
+          <em data-v="limit" hidden />
+        </div>
+        <CityMinimap />
       </div>
-      <CityMinimap />
+      <Hud />
+      {!ready && <CityLoading error={error} />}
     </>
   );
 }

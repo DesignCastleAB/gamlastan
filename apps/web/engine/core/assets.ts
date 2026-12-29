@@ -1,7 +1,5 @@
 import * as THREE from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
-import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
+import { loadersFor } from "./loaders";
 import { MATERIAL_NAMES, type MaterialName } from "../materials/library";
 
 /**
@@ -63,12 +61,11 @@ function toFloat(src: THREE.BufferGeometry, m: THREE.Matrix4): THREE.BufferGeome
 }
 
 export class AssetLibrary {
-  private readonly loader: GLTFLoader;
+  private readonly loader;
   private readonly cache = new Map<string, Promise<Asset>>();
 
   constructor(renderer: THREE.WebGLRenderer, private readonly base = "/engine/") {
-    const ktx2 = new KTX2Loader().setTranscoderPath("/basis/").detectSupport(renderer);
-    this.loader = new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
+    this.loader = loadersFor(renderer).models;
   }
 
   load(name: string): Promise<Asset> {

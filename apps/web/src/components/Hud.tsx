@@ -10,7 +10,13 @@ import { useGame, type Connection } from "@/store/game";
  * The canvas keeps the keyboard. The chat input takes it only while it is
  * open, and tells the store so (`typing`), and stops every key it gets from
  * reaching the window handlers the engine installed.
+ *
+ * Photo mode (H) is the engine's: it says so on the window (`gamlastan:photo`,
+ * `detail: { on }`), the HUD shows a toast for a second and then hides itself
+ * whole until the next `H`.
  */
+/** the photo-mode toast stays this long before the HUD goes */
+const PHOTO_TOAST_MS = 1000;
 const CHAT_SHOW = 8;
 /** a line fades out this long after it was said, unless the panel is awake */
 const CHAT_FADE_MS = 20_000;
@@ -27,8 +33,42 @@ const STATUS: Record<Connection, string | null> = {
 };
 
 export function Hud() {
+  const [photo, setPhoto] = useState(false);
+  const [toast, setToast] = useState(false);
+
+  useEffect(() => {
+    let timer: number | null = null;
+    const onPhoto = (e: Event) => {
+      const on = !!(e as CustomEvent<{ on?: boolean }>).detail?.on;
+      if (timer !== null) window.clearTimeout(timer);
+      timer = null;
+      if (on) {
+        // the toast first, then the whole HUD goes
+        setToast(true);
+        timer = window.setTimeout(() => {
+          setToast(false);
+          setPhoto(true);
+          timer = null;
+        }, PHOTO_TOAST_MS);
+      } else {
+        setToast(false);
+        setPhoto(false);
+      }
+    };
+    window.addEventListener("gamlastan:photo", onPhoto);
+    return () => {
+      window.removeEventListener("gamlastan:photo", onPhoto);
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, []);
+
   return (
-    <div className="hud" aria-live="off">
+    <div className="hud" aria-live="off" hidden={photo}>
+      {toast && (
+        <div className="hud-toast" role="status">
+          Photo mode — H to leave
+        </div>
+      )}
       <Chat />
       <Players />
       <Help />
@@ -52,9 +92,9 @@ function Chat() {
   // Enter, anywhere but a field, opens the input
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Enter" || e.repeat) return;
+      if (e.key !== "Enter" || e.repeat || e.defaultPrevented || window.__engine?.photoMode) return;
       const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (t && (t.tagName === "BUTTON" || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
       e.preventDefault();
       input.current?.focus();
     };
@@ -101,6 +141,7 @@ function Chat() {
     // the engine's window handlers never hear a key typed in here
     e.stopPropagation();
     e.nativeEvent.stopImmediatePropagation();
+    if (e.nativeEvent.isComposing) return;
     if (e.key === "Enter") {
       e.preventDefault();
       send();
@@ -192,17 +233,30 @@ function Players() {
 
 /* ---- the controls, behind the ? ---------------------------------------- */
 
-const CONTROLS: [string, string][] = [
-  ["WASD / arrows", "walk"],
-  ["Shift", "run"],
-  ["E", "get in or out of the car"],
-  ["G", "next car, at the wheel"],
-  ["Space", "jump"],
-  ["mouse", "look (click the city to lock the pointer)"],
-  ["wheel", "camera in and out"],
-  ["Enter", "chat"],
-  ["P", "the map over the roofs, and back"],
-];
+const CONTROLS: Record<string, [string, string][]> = {
+  "On foot": [
+    ["WASD / arrows", "Walk"],
+    ["Shift / Space", "Run / jump"],
+    ["1", "Wave, or click a name"],
+    ["2", "Sit on a bench, quay or ground"],
+    ["G", "Dance"],
+    ["E", "Call the car or get in"],
+    ["H", "Photo mode · right-drag to orbit"],
+  ],
+  "Driving": [
+    ["W / S", "Accelerate / brake, then reverse"],
+    ["A / D", "Steer"],
+    ["Space", "Handbrake"],
+    ["G / E", "Change car / get out"],
+    ["R / M", "Reset car / mute engine"],
+  ],
+  "Camera & chat": [
+    ["Mouse / wheel", "Click to look / scroll to zoom"],
+    ["P", "Map · click minimap to fly"],
+    ["Esc", "Release mouse or go to map"],
+    ["Enter", "Chat"],
+  ],
+};
 
 function Help() {
   const [open, setOpen] = useState(false);
@@ -231,7 +285,7 @@ function Help() {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || useGame.getState().typing) return;
       e.stopImmediatePropagation();
       e.preventDefault();
       close();
@@ -247,15 +301,20 @@ function Help() {
       </button>
       {open && (
         <section className="hud-help" role="dialog" aria-label="Controls">
-          <h2>How to walk</h2>
-          <dl>
-            {CONTROLS.map(([k, what]) => (
-              <div key={k}>
-                <dt>{k}</dt>
-                <dd>{what}</dd>
-              </div>
-            ))}
-          </dl>
+          <h2>Controls</h2>
+          {Object.entries(CONTROLS).map(([group, rows]) => (
+            <div key={group}>
+              <h3>{group}</h3>
+              <dl>
+                {rows.map(([k, what]) => (
+                  <div key={k}>
+                    <dt>{k}</dt>
+                    <dd>{what}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          ))}
           <button type="button" className="hud-help-close" onClick={close}>
             Got it
           </button>

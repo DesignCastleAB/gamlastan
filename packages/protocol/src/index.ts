@@ -4,7 +4,7 @@
 export const LOOKS = ["remy", "eve", "ch02", "ch04", "ch09", "walker"] as const;
 export type Look = (typeof LOOKS)[number];
 
-/** `wave` and `sit` are posed by hand on the client; a client that has no pose for one shows the figure standing */
+/** the first five are clips the figures carry; `wave` and `sit` are posed on the rig by hand (engine/actors/emotes.ts), and a client that has no pose for one shows the figure standing */
 export const ANIMS = ["idle", "walk", "run", "jump", "dance", "wave", "sit"] as const;
 export type Anim = (typeof ANIMS)[number];
 

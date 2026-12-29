@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
+import { loadersFor } from "../core/loaders";
 import HEROES from "../../public/engine/tex/heroes.json";
 import { lampLit } from "./lamp-light";
 import { world } from "../render/uniforms";
@@ -210,21 +210,13 @@ export class HeroFacades {
 
   private makeMaterial(renderer: THREE.WebGLRenderer, prepare: (m: THREE.Material) => void) {
     const m = new THREE.MeshStandardMaterial({ roughness: 0.85, color: 0xb8b0a4, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    // its own loader, gone once the atlas is in: the city's is private to its materials
-    const loader = new KTX2Loader().setTranscoderPath("/basis/").setWorkerLimit(1).detectSupport(renderer);
-    loader.load(
-      "/engine/tex/heroes.ktx2",
-      (t) => {
-        t.colorSpace = THREE.SRGBColorSpace;
-        t.anisotropy = 8;
-        m.map = t;
-        m.color.set(0xffffff);
-        m.needsUpdate = true;
-        loader.dispose();
-      },
-      undefined,
-      () => loader.dispose(),
-    );
+    loadersFor(renderer).textures.load("/engine/tex/heroes.ktx2", (t) => {
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 8;
+      m.map = t;
+      m.color.set(0xffffff);
+      m.needsUpdate = true;
+    });
     m.name = "city-heroes";
     m.customProgramCacheKey = () => "city-heroes";
     m.onBeforeCompile = (shader) => {

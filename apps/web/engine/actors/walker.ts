@@ -1,21 +1,29 @@
 import type RAPIER_NS from "@dimforge/rapier3d-compat";
 import * as THREE from "three";
-import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
-import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
+import { loadersFor } from "../core/loaders";
 import type { CityData } from "../city/osm-city";
 import { groundAt, setTerrain } from "../city/terrain";
 import { CityPhysics, loadRapier, WATER_Y, type CityPhysicsStats } from "../physics/city-physics";
 import { CAMERA_CAST } from "../physics/furniture";
+import { Emotes } from "./emotes";
+import type { SitSpot } from "./sit-spots";
 
 /**
  * The player, walking the real Gamla Stan.
  *
  * A third-person walker: WASD / arrows move relative to the camera, Shift
- * runs, Space jumps, G (standing still) dances until they move; the mouse
- * (pointer-locked on click, or dragged) turns the camera round them and the
- * wheel brings it in or out. Esc lets go of the mouse, and a second Esc (or P)
- * hands the camera back to the map controls.
+ * runs, Space jumps, G (standing still) dances until they move, 1 waves, and 2
+ * sits — on the nearest bench or quay kerb within reach (actors/sit-spots.ts,
+ * set down on it and turned its way), else on the ground — until a step
+ * stands them up; the mouse (pointer-locked on click, or dragged) turns the
+ * camera round them and the wheel brings it in or out. Esc lets go of the
+ * mouse, and a second Esc (or P) hands the camera back to the map controls.
+ * H is photo mode: the HUD goes (`gamlastan:photo` on the window, `{ on }`),
+ * the right button orbits too, and the wheel comes in to a metre.
+ *
+ * The wave, the sit and the dance are posed on the rig by hand over the clips
+ * (actors/emotes.ts): the figures carry no clips for them. The room hears
+ * them as the walker's `anim` (`Pose`), and draws them the same way.
  *
  * Nothing here is loaded until the first walk: Rapier's wasm, the city's
  * colliders (physics/city-physics.ts) and the character all arrive on the
@@ -31,8 +39,8 @@ import { CAMERA_CAST } from "../physics/furniture";
  *   `RightToeBase` and so on, with or without Mixamo's `mixamorig…` prefix;
  * - clips named for what they are: `idle` and `run` at least; `walk`, `jump`
  *   and `dance` if it has them. Without a walk the run stands in, slowed to the
- *   walking pace; without a jump a stride of the run is held in the air; the
- *   dance (G) is simply not there. A new export with a `walk` or a `jump` is
+ *   walking pace; without a jump a stride of the run is held in the air; without
+ *   a dance, G is a bob posed by hand. A new export with a `walk` or a `jump` is
  *   picked up as it loads, nothing to change here;
  * - the loops in place (root motion out of the ground plane), the jump a
  *   standing jump with its own rise. The hips' translation may be keyed in
@@ -124,7 +132,10 @@ const TURN_ACCEL = 18;
 /** the point the camera looks at, above the feet */
 const EYE = 1.5;
 const CAM_DIST = 4.2;
+const CAM_PITCH = 0.07;
 const CAM_MIN = 1.6;
+/** in photo mode the wheel brings the camera in this close */
+const CAM_MIN_PHOTO = 1;
 const CAM_MAX = 12;
 const PITCH_MIN = -0.35;
 const PITCH_MAX = 1.25;
@@ -134,8 +145,12 @@ const LOOK_SPEED = 0.0028;
 
 /** Stortorget's middle, the city's origin (city/osm-city.ts); set down on its ground at the first stand */
 const SPAWN = new THREE.Vector3(2, 0, 4);
+/** Across the open square, towards the shops and the lane beyond. */
+const SPAWN_FACING = Math.PI - 1.25;
 
 export type Clip = "idle" | "walk" | "run" | "jump" | "dance";
+/** what a figure is doing, as the room hears it: a clip, or an emote posed by hand over one (actors/emotes.ts) */
+export type Pose = Clip | "wave" | "sit";
 type State = "off" | "loading" | "on";
 
 export interface WalkerInfo {
@@ -148,8 +163,8 @@ export interface WalkerInfo {
   position: [number, number, number];
   velocity: [number, number, number];
   grounded: boolean;
-  /** the clip with the most weight */
-  anim: Clip;
+  /** the clip with the most weight, or the emote posed over it (sitting, waving, dancing) */
+  anim: Pose;
   weights: Record<Clip, number>;
   facing: number;
   cameraDistance: number;
@@ -179,6 +194,10 @@ export interface WalkerOptions {
   model?: string;
   /** the name over the player's head; `DEFAULT_NAME` without one */
   name?: string;
+  /** the nearest place to sit within reach of (x, z) (actors/sit-spots.ts), or null: `2` then sits on the ground */
+  sitSpot?: (x: number, z: number) => SitSpot | null;
+  /** a click on the canvas at these normalised device coordinates: true when something under it (another's name tag) took the click */
+  onClick?: (ndcX: number, ndcY: number) => boolean;
 }
 
 export class Walker {
@@ -197,12 +216,20 @@ export class Walker {
   private disposed = false;
 
   private mixer: THREE.AnimationMixer | null = null;
+  private leftFoot?: THREE.Object3D;
+  private rightFoot?: THREE.Object3D;
   private readonly actions = new Map<Clip, THREE.AnimationAction>();
   private readonly weights: Record<Clip, number> = { idle: 1, walk: 0, run: 0, jump: 0, dance: 0 };
   /** the figure has no jump of its own: in the air a stride of the run is held (`figure`) */
   private heldJump = false;
   /** dancing (G, standing still): until the player moves */
   private dancing = false;
+  /** sitting (2, standing still): until the player moves */
+  private sitting = false;
+  /** the emotes posed on the rig over the clips (actors/emotes.ts), once the figure is in */
+  private emotes: Emotes | null = null;
+  /** photo mode (H): the HUD away, the right button orbiting, the camera in to a metre */
+  private photo = false;
   private phase = 0;
   private figureHeight = 0;
   private readonly model: string;
@@ -228,7 +255,7 @@ export class Walker {
 
   // camera
   private yaw = 0;
-  private pitch = 0.22;
+  private pitch = CAM_PITCH;
   private dist = CAM_DIST;
   private camDist = CAM_DIST;
   private readonly eye = new THREE.Vector3();
@@ -259,11 +286,11 @@ export class Walker {
 
   /**
    * Load what walking needs (once) and take the camera: the first time on
-   * Stortorget facing north, after that where he was left standing — or at
+   * Stortorget facing across the square, after that where he was left standing — or at
    * `at`, facing `facing` (radians, 0 along +z, as the car's heading: out of the
    * car he faces the way it does), with the camera behind him.
    */
-  async enter(at?: THREE.Vector3, facing = Math.PI): Promise<void> {
+  async enter(at?: THREE.Vector3, facing = SPAWN_FACING): Promise<void> {
     if (this.state === "on" || this.disposed) return;
     this.state = "loading";
     const first = !this.loading;
@@ -276,7 +303,7 @@ export class Walker {
       this.facing = facing;
       this.yaw = facing - Math.PI;
       this.root.rotation.y = facing;
-      this.pitch = 0.22;
+      this.pitch = CAM_PITCH;
     }
     this.camDist = this.dist;
     this.collider?.setEnabled(true);
@@ -292,6 +319,13 @@ export class Walker {
    */
   exit(stay = false): THREE.Vector3 {
     this.state = "off";
+    this.setPhoto(false);
+    this.dragging = false;
+    this.sinceJumpPressed = Infinity;
+    if (!stay) {
+      this.sitting = false;
+      this.dancing = false;
+    }
     this.standing = stay && this.mixer !== null;
     this.root.visible = this.standing;
     if (this.standing) {
@@ -310,10 +344,9 @@ export class Walker {
 
   private async load() {
     const t0 = performance.now();
-    const loader = figureLoader(this.o.renderer);
+    const loader = loadersFor(this.o.renderer).models;
     const shared = this.o.physics;
-    const [physics, gltf] = await Promise.all([shared ? shared() : loadRapier().then((R) => new CityPhysics(R, this.o.data)), loader.load(this.model)]);
-    loader.dispose();
+    const [physics, gltf] = await Promise.all([shared ? shared() : loadRapier().then((R) => new CityPhysics(R, this.o.data)), loader.loadAsync(this.model)]);
     // the engine went away while this loaded (the dev double mount does it)
     if (this.disposed) {
       if (!shared) physics.dispose();
@@ -358,6 +391,9 @@ export class Walker {
     this.figureHeight = height;
 
     this.mixer = new THREE.AnimationMixer(scene);
+    this.leftFoot = findBone(scene, "LeftFoot");
+    this.rightFoot = findBone(scene, "RightFoot");
+    this.emotes = new Emotes(scene);
     const { byName, heldJump } = figureClips(scene, clips);
     this.heldJump = heldJump;
     for (const [name, clip] of byName) this.actions.set(name, playClip(this.mixer, name, clip));
@@ -422,6 +458,8 @@ export class Walker {
     this.wish.set(-sy * fwd + cy * side, 0, -cy * fwd - sy * side);
     const len = this.wish.length();
     if (len > 0) this.wish.multiplyScalar((run ? RUN_SPEED : WALK_SPEED) / len);
+    // a step, or a jump, stands him up
+    if (this.sitting && (len > 0 || this.sinceJumpPressed === 0)) this.sitting = false;
 
     const a = 1 - Math.exp(-(this.grounded ? ACCEL_GROUND : ACCEL_AIR) * dt);
     this.vel.x += (this.wish.x - this.vel.x) * a;
@@ -521,9 +559,11 @@ export class Walker {
     // the landing's weight: all of it at touch-down (as much as the fall was hard), gone by LAND_TIME
     // (with no jump of its own the figure has no landing to play: the camera's dip and the lost speed carry it)
     const land = !air && u < 1 && !this.heldJump ? this.landHard * (1 - u * u) : 0;
-    // G stood still starts the dance; any step, jump or fall ends it
-    if (this.dancing && (this.wish.lengthSq() > 0 || air || !this.actions.has("dance"))) this.dancing = false;
-    const dance = this.dancing ? 1 : 0;
+    // G stood still starts the dance; any step, jump or fall ends it. A figure with a dance clip plays it;
+    // without one the dance is posed by hand (actors/emotes.ts), as the sit and the wave always are.
+    if (this.dancing && (this.wish.lengthSq() > 0 || air)) this.dancing = false;
+    const danceClip = this.actions.has("dance");
+    const dance = this.dancing && danceClip ? 1 : 0;
     const moving = THREE.MathUtils.clamp(speed / 0.5, 0, 1);
     const runW = THREE.MathUtils.clamp((speed - WALK_SPEED) / (RUN_SPEED - WALK_SPEED), 0, 1);
     const w = this.weights;
@@ -565,7 +605,15 @@ export class Walker {
         jump.time = jump.getClip().duration * (JUMP_TO + (1 - JUMP_TO) * LAND_CLIP * Math.min(u, 1));
       }
     }
+    // the emotes over the clips: the bones the mixer leaves alone go back first, so nothing accumulates
+    this.emotes?.restore();
     this.mixer.update(dt);
+    if (this.emotes) {
+      const off = this.emotes.update(dt, this.sitting, this.dancing && !danceClip);
+      this.root.position.y -= off.drop;
+      if (off.forward) this.root.translateZ(off.forward);
+      this.root.rotation.y += off.turn;
+    }
   }
 
   private follow(dt: number) {
@@ -575,7 +623,8 @@ export class Walker {
     this.eye.z = this.pos.z;
     // and on a landing it dips with his knees, a few centimetres, and comes back up
     const dip = this.landT < LAND_TIME ? 0.14 * this.landHard * Math.sin((Math.PI * this.landT) / LAND_TIME) : 0;
-    this.eye.y += (this.pos.y + EYE - dip - this.eye.y) * (1 - Math.exp(-12 * dt));
+    const seatedDrop = this.emotes?.sitting ? this.emotes.offset.drop : 0;
+    this.eye.y += (this.pos.y + EYE - seatedDrop - dip - this.eye.y) * (1 - Math.exp(-12 * dt));
     const cp = Math.cos(this.pitch);
     this.off.set(Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp);
 
@@ -603,7 +652,8 @@ export class Walker {
     }
     // the name, once the camera is far enough back to see the figure among others (or someone says there are others)
     if (this.tag) {
-      const show = Math.max(THREE.MathUtils.smoothstep(this.camDist, 4.5, 7.5), this.company ? 1 : 0);
+      // (and never in a photo)
+      const show = this.photo ? 0 : Math.max(THREE.MathUtils.smoothstep(this.camDist, 4.5, 7.5), this.company ? 1 : 0);
       this.tagOpacity += (show - this.tagOpacity) * (1 - Math.exp(-6 * dt));
       (this.tag.material as THREE.SpriteMaterial).opacity = this.tagOpacity * fade;
     }
@@ -662,10 +712,11 @@ export class Walker {
     f("pointermove", this.onPointerMove);
     f("pointerup", this.onPointerUp);
     c("pointerdown", this.onPointerDown);
+    c("contextmenu", this.onContextMenu);
     c("wheel", this.onWheel, { passive: false } as AddEventListenerOptions);
   }
 
-  private static readonly HANDLED = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "ShiftLeft", "ShiftRight", "KeyG"]);
+  private static readonly HANDLED = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "ShiftLeft", "ShiftRight", "KeyG", "Digit1", "Digit2", "KeyH"]);
 
   /** the chat box has the keyboard (the engine's `setTyping`): every key is left to it */
   private typing = false;
@@ -679,8 +730,13 @@ export class Walker {
     if (!Walker.HANDLED.has(e.code)) return;
     e.preventDefault();
     if (e.code === "Space" && !e.repeat) this.sinceJumpPressed = 0;
-    if (e.code === "KeyG") {
-      if (!e.repeat) this.dance();
+    // the emotes and photo mode: one press each, never held
+    if (e.code === "KeyG" || e.code === "Digit1" || e.code === "Digit2" || e.code === "KeyH") {
+      if (e.repeat) return;
+      if (e.code === "KeyG") this.dance();
+      else if (e.code === "Digit1") this.wave();
+      else if (e.code === "Digit2") this.sit();
+      else this.setPhoto();
       return;
     }
     this.keys.add(e.code);
@@ -688,12 +744,29 @@ export class Walker {
   private readonly onKeyUp = (e: KeyboardEvent) => {
     this.keys.delete(e.code);
   };
-  private readonly onBlur = () => this.keys.clear();
+  private readonly onBlur = () => {
+    this.keys.clear();
+    this.dragging = false;
+  };
   private readonly onPointerDown = (e: PointerEvent) => {
+    // in photo mode the right button orbits too, without taking the mouse
+    if (e.button === 2 && this.photo) {
+      this.dragging = true;
+      return;
+    }
     if (e.button !== 0) return;
+    const locked = document.pointerLockElement === this.o.canvas;
+    // with the cursor free, a click may land on something (another's name tag): then it is not a grab
+    if (!locked && !this.typing && this.o.onClick) {
+      const r = this.o.canvas.getBoundingClientRect();
+      if (this.o.onClick(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)) return;
+    }
     this.dragging = true;
     // a click takes the mouse, as a game does; Esc gives it back
-    if (document.pointerLockElement !== this.o.canvas) this.o.canvas.requestPointerLock?.()?.catch?.(() => {});
+    if (!locked) this.o.canvas.requestPointerLock?.()?.catch?.(() => {});
+  };
+  private readonly onContextMenu = (e: Event) => {
+    if (this.photo) e.preventDefault();
   };
   private readonly onPointerUp = () => (this.dragging = false);
   private readonly onPointerMove = (e: PointerEvent) => {
@@ -703,16 +776,74 @@ export class Walker {
   };
   private readonly onWheel = (e: WheelEvent) => {
     e.preventDefault();
-    this.dist = THREE.MathUtils.clamp(this.dist * Math.exp(e.deltaY * 0.001), CAM_MIN, CAM_MAX);
+    this.dist = THREE.MathUtils.clamp(this.dist * Math.exp(e.deltaY * 0.001), this.photo ? CAM_MIN_PHOTO : CAM_MIN, CAM_MAX);
   };
 
-  /** G: dance on the spot (the figure's `dance` clip, from its start), until the player moves; G again stops. */
+  /** G: dance on the spot — the figure's `dance` clip from its start, or the bob posed by hand — until the player moves; G again stops. */
   dance(on = !this.dancing) {
-    const a = this.actions.get("dance");
-    if (!a || this.state !== "on") return;
+    if (this.state !== "on") return;
     if (on && (this.groundSpeed > 0.25 || !this.grounded)) return;
-    if (on && !this.dancing) a.time = 0;
+    const a = this.actions.get("dance");
+    if (on && !this.dancing && a) a.time = 0;
     this.dancing = on;
+    if (on) this.sitting = false;
+  }
+
+  /** 1 (or a click on someone's name): a wave, over whatever he is doing. */
+  wave() {
+    if (this.state !== "on") return;
+    this.emotes?.wave();
+  }
+
+  /**
+   * 2, standing still: sit down — on the nearest bench or kerb within reach
+   * (`sitSpot`), set down on it and turned the way it faces, or on the ground
+   * where he stands — until a step or a jump stands him up; 2 again does too.
+   */
+  sit(on = !this.sitting) {
+    if (this.state !== "on" || !this.emotes) return;
+    if (!on) {
+      this.sitting = false;
+      return;
+    }
+    if (this.groundSpeed > 0.25 || !this.grounded) return;
+    const spot = this.o.sitSpot?.(this.pos.x, this.pos.z);
+    this.emotes.seat = spot?.kind ?? "ground";
+    if (spot) {
+      this.spawn(new THREE.Vector3(spot.x, groundAt(spot.x, spot.z) + 0.05, spot.z));
+      this.facing = spot.facing;
+      this.turnRate = 0;
+    }
+    this.sitting = true;
+    this.dancing = false;
+  }
+
+  /** H: photo mode on or off. The HUD hears of it on the window (`gamlastan:photo`, `detail: { on }`). */
+  setPhoto(on = !this.photo) {
+    if (this.photo === on) return;
+    this.photo = on;
+    // back out of a photo's close-up, to where the camera may normally be
+    if (!on) this.dist = Math.max(this.dist, CAM_MIN);
+    window.dispatchEvent(new CustomEvent("gamlastan:photo", { detail: { on } }));
+  }
+
+  get seated() {
+    return this.sitting;
+  }
+
+  get photoMode() {
+    return this.photo;
+  }
+
+  /** where his feet are, this frame (read only: the ear the others' chat is judged against) */
+  get feet(): { readonly x: number; readonly y: number; readonly z: number } {
+    return this.pos;
+  }
+
+  /** Follow each animated foot independently for contact shadows. */
+  footPositions(left: THREE.Vector3, right: THREE.Vector3) {
+    (this.leftFoot ?? this.root).getWorldPosition(left);
+    (this.rightFoot ?? this.root).getWorldPosition(right);
   }
 
   /** Turn the camera by hand (the capture scripts: pointer lock does not exist headless). */
@@ -728,8 +859,10 @@ export class Walker {
 
   /** For the capture scripts (`window.__engine.walker`): where the walker is and what it is doing. */
   get info(): WalkerInfo {
-    let anim: Clip = "idle";
-    for (const k of Object.keys(this.weights) as Clip[]) if (this.weights[k] > this.weights[anim]) anim = k;
+    let clip: Clip = "idle";
+    for (const k of Object.keys(this.weights) as Clip[]) if (this.weights[k] > this.weights[clip]) clip = k;
+    // the emote over the clip, as the room should hear it; in the air the jump wins
+    const anim: Pose = this.sitting ? "sit" : clip !== "jump" && this.emotes?.waving ? "wave" : this.dancing ? "dance" : clip;
     return {
       name: this.name,
       model: this.model,
@@ -774,13 +907,6 @@ export class Walker {
 
 
 // ---- shared with the other players (actors/others.ts) ----------------------
-
-/** A glTF loader set up for the figures: KTX2 textures from `/basis/`, meshopt-compressed meshes. */
-export function figureLoader(renderer: THREE.WebGLRenderer): { load(url: string): Promise<GLTF>; dispose(): void } {
-  const ktx2 = new KTX2Loader().setTranscoderPath("/basis/").detectSupport(renderer);
-  const loader = new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
-  return { load: (url) => loader.loadAsync(url), dispose: () => ktx2.dispose() };
-}
 
 /**
  * Dress a Mixamo figure for this renderer: opaque, front-sided, no metal; its

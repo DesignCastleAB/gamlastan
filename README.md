@@ -33,12 +33,20 @@ run over every package.
   **Space** jumps.
 - The mouse turns the camera round you (click the canvas to lock the pointer,
   or drag); the wheel brings it in or out.
-- **P** or **Esc** hands the camera to the map, over the roofs; **P** again
-  takes you back down to where you stood. Over the map, drag to orbit, wheel
-  to zoom, and click the minimap to fly somewhere.
-- **E** by the car gets in, and out again. At the wheel **W/S** drive and
+- The minimap follows you and names the street or square. North is up.
+  **P** or a click on the minimap on foot opens the view over the roofs.
+  Click the island map to fly somewhere, drag to pan, right-drag to orbit
+  and scroll to zoom. **P** takes you back to where you stood.
+- **1** waves, **2** sits down or stands up, and **G** dances on foot.
+  Stand still near a bench or the edge of Skeppsbron to sit there. Elsewhere
+  you sit on the ground. **Enter** opens chat.
+- **H** toggles photo mode on foot. Right-drag to orbit and scroll for a
+  close-up. The controls, minimap and names disappear. Model credits stay visible.
+- **E** calls the car or gets you in or out. At the wheel **W/S** drive and
   brake (**S** again reverses), **A/D** steer, **Space** is the handbrake and
-  **G** changes to the next car in the garage. `?drive=1` starts at the wheel;
+  **G** changes to the next car in the garage. **R** resets the car and **M**
+  toggles engine sound. **Esc** parks and opens the map.
+  `?drive=1` starts at the wheel and
   `?car=<id>` picks the car.
 - `?weather=clear|overcast|rain|snow` sets the weather;
   `?walk=0` opens on the map; `?t=0.85` sets the time of day (0..1);

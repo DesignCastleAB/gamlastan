@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { MapControls } from "three/examples/jsm/controls/MapControls.js";
 import { advance, clock, setSpeed } from "./core/clock";
 import { readQuality, type Quality } from "./core/quality";
+import { disposeLoaders } from "./core/loaders";
 import { Profiler } from "./core/profiler";
 import type { System } from "./core/system";
 import { SkySystem } from "./render/sky";
@@ -9,6 +10,7 @@ import { stockholmTimeOfDay } from "./render/sun";
 import { VIEWS, type EngineView } from "./camera/views";
 import { Crowd } from "./actors/city-people";
 import { Shadows } from "./render/shadows";
+import { updateContacts } from "./render/contacts";
 import { Pipeline } from "./render/pipeline";
 import { Mirrors } from "./render/mirrors";
 import { Water } from "./render/water";
@@ -16,8 +18,10 @@ import { Clouds } from "./render/clouds";
 import { Weather, type WeatherKind } from "./render/weather";
 import { world as worldUniforms } from "./render/uniforms";
 import { OsmCity, type CityData } from "./city/osm-city";
-import { Walker, type Clip, type WalkerInfo } from "./actors/walker";
+import { lampLit } from "./city/lamp-light";
+import { Walker, type Pose, type WalkerInfo } from "./actors/walker";
 import { Others, type OtherPlayer } from "./actors/others";
+import { nearestSitSpot, SIT_REACH, sitSpots, type SitSpot } from "./actors/sit-spots";
 import { Car, REACH, type CarInfo } from "./actors/car";
 import { pickCar, type Garage } from "./actors/garage";
 import { CityPhysics, loadRapier } from "./physics/city-physics";
@@ -59,6 +63,9 @@ export interface Engine {
   readonly camera: THREE.PerspectiveCamera;
   readonly quality: Quality;
   readonly ready: boolean;
+  readonly mode: EngineStatus["mode"];
+  /** Live coordinates for the minimap, without copying an actor's full state each frame. */
+  readonly focus: { readonly x: number; readonly z: number };
   /** the point the map camera orbits */
   readonly target: THREE.Vector3;
   setView(name: EngineView, instant?: boolean): void;
@@ -86,8 +93,14 @@ export interface Engine {
    * Resolves once the walker is standing.
    */
   walk(on?: boolean): Promise<void>;
-  /** the walker, for the capture scripts */
-  readonly walker: WalkerInfo & { look(yaw: number, pitch?: number): void; teleport(x: number, z: number): void };
+  /** the walker, for the capture scripts: where it is, and its emotes to hand */
+  readonly walker: WalkerInfo & { look(yaw: number, pitch?: number): void; teleport(x: number, z: number): void; wave(): void; sit(on?: boolean): void; dance(on?: boolean): void; setPhoto(on?: boolean): void };
+  /** the nearest place to sit (actors/sit-spots.ts) and how far off it is; `2` takes one within `SIT_REACH` */
+  nearestSitSpot(x: number, z: number): (SitSpot & { distance: number }) | null;
+  /** photo mode (H): the HUD away, the camera free */
+  readonly photoMode: boolean;
+  /** called with their id when the player clicks another's name tag (and waves at them); none until someone sets it */
+  onWaveAt: ((id: string) => void) | null;
   /**
    * Drive the car (actors/car.ts), when the engine was given one: on (from the
    * map, or from the walker standing by it), off (out by the door, walking),
@@ -121,7 +134,7 @@ export interface PlayerPose {
   y: number;
   z: number;
   facing: number;
-  anim: Clip;
+  anim: Pose;
 }
 
 export interface EngineOptions {
@@ -131,6 +144,8 @@ export interface EngineOptions {
   model?: string;
   /** the player's name, over their head */
   name?: string;
+  /** Initial actor or physics assets failed to load. */
+  onLoadError?: (error: unknown) => void;
   /** how the roads are laid out (`world/roads.json`, city/road-plan.ts); without it they are plain ribbons */
   roads?: RoadsData;
   /** the cars there are to drive (`world/cars.json`, actors/garage.ts); without any, E and C do nothing */
@@ -194,6 +209,10 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
 
   const shadows = new Shadows(scene, camera, quality);
   const prepare = (m: THREE.Material) => shadows.prepare(m);
+  const prepareActor = (m: THREE.Material) => {
+    if (m instanceof THREE.MeshStandardMaterial) lampLit(m);
+    prepare(m);
+  };
   const sky = new SkySystem(renderer, scene, quality, shadows);
   const water = new Water(
     data.islands.map((i) => i.outline),
@@ -220,7 +239,7 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
   scene.add(city.root);
   // the passers-by (actors/city-people.ts): `?crowd=0` empties the streets, `?light` too
   const crowdCount = url.has("light") ? 0 : Number(url.get("crowd") ?? opts.crowd ?? DEFAULT_CROWD) || 0;
-  const crowd = crowdCount > 0 ? new Crowd(renderer, data, camera, crowdCount, prepare) : null;
+  const crowd = crowdCount > 0 ? new Crowd(renderer, data, camera, crowdCount, prepareActor) : null;
   if (crowd) scene.add(crowd.root);
   const pipeline = new Pipeline(renderer, scene, camera, quality, sky, shadows);
   const mirrors = new Mirrors(renderer, scene, camera, quality, city, {
@@ -249,14 +268,31 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
 
   // the player: on foot on Stortorget from the start (`?walk=0` opens on the map instead); P or Esc gives the map
   const limitShadow = (at: THREE.Object3D, reach: number, casters: THREE.Object3D[]) => shadows.limit(at, reach, casters);
-  const walker = new Walker({ scene, camera, canvas, renderer, data, prepare, physics: cityPhysics, limitShadow, model: opts.model, name: opts.name });
+  // the benches and kerbs (actors/sit-spots.ts): `2` within reach of one sits on it
+  const spots = sitSpots(data, city.street?.benches);
+  const sitSpot = (x: number, z: number) => {
+    const s = nearestSitSpot(spots, x, z);
+    return s && s.distance <= SIT_REACH ? s : null;
+  };
+  // a click on another's name tag: a wave at them, and a word to whoever listens (`onWaveAt`)
+  const tagClick = (ndcX: number, ndcY: number) => {
+    const id = others.pick(ndcX, ndcY);
+    if (!id) return false;
+    walker.wave();
+    engine.onWaveAt?.(id);
+    return true;
+  };
+  const walker = new Walker({ scene, camera, canvas, renderer, data, prepare: prepareActor, physics: cityPhysics, limitShadow, model: opts.model, name: opts.name, sitSpot, onClick: tagClick });
   // and a car to drive, if the engine was given one: E beside it gets in, C from the map (or `?drive=1`) goes straight to it
   // and everyone else in the room, as the presence server reports them (actors/others.ts)
-  const others = new Others({ scene, camera, renderer, data, prepare, limitShadow });
+  const others = new Others({ scene, camera, renderer, data, prepare: prepareActor, limitShadow, sitSpot });
   const first = opts.garage ? pickCar(opts.garage, url.get("car") ?? opts.car ?? null) : null;
-  const car = first ? new Car({ spec: first, stepped: () => props?.update(), scene, camera, canvas, renderer, prepare, physics: cityPhysics, limitShadow, soft: softGround(data) }) : null;
+  const car = first ? new Car({ spec: first, stepped: () => props?.update(), scene, camera, canvas, renderer, prepare: prepareActor, physics: cityPhysics, limitShadow, soft: softGround(data) }) : null;
   if (pipeline.air) pipeline.air.beam = () => car?.beam ?? null;
   const ORBIT_NEAR = camera.near;
+  const ORBIT_FOV = camera.fov;
+  // Keep the walker's whole stride in frame at the default follow distance.
+  const WALK_FOV = 50;
   /** on foot or at the wheel: near enough for a camera backed against a wall, far enough to keep depth precision */
   const WALK_NEAR = 0.2;
   /**
@@ -275,22 +311,28 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
   };
   /** the camera back to the map: up and back from `at`, along the way it was looking, orbiting that spot */
   const toOrbit = (at: THREE.Vector3) => {
+    glideFrom.t = Infinity;
+    glideFrom.own = 0;
     camera.near = ORBIT_NEAR;
+    camera.fov = ORBIT_FOV;
     const back = new THREE.Vector3().subVectors(camera.position, at).setY(0);
     if (back.lengthSq() < 1e-6) back.set(0, 0, 1);
     back.normalize();
-    camera.position.set(at.x + back.x * 30, at.y + 24, at.z + back.z * 30);
+    // See over the nearest roofs even when starting in a narrow lane.
+    camera.position.set(at.x + back.x * 42, at.y + 100, at.z + back.z * 42);
     controls.target.copy(at);
     controls.enabled = true;
     controls.update();
   };
   const walk = async (on = !walker.active && walker.state !== "loading") => {
     if (on) {
-      if (walker.state !== "off" || car?.active) return;
+      if (walker.state !== "off" || car?.active || switching) return;
+      endFlight();
       controls.enabled = false;
       // the car is parked somewhere to be found
       void car?.preload();
       await walker.enter();
+      camera.fov = WALK_FOV;
       // a camera a few metres from a wall needs a nearer near plane than one over the rooftops
       camera.near = WALK_NEAR;
     } else {
@@ -342,11 +384,11 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
     try {
       if (on) {
         if (car.active) return;
+        endFlight();
         controls.enabled = false;
-        if (walker.active) {
-          glide();
-          walker.exit();
-        }
+        if (walker.active) glide();
+        // From the map the walker is still visible and has a live collider.
+        walker.exit();
         await car.enter();
         camera.near = WALK_NEAR;
       } else {
@@ -357,7 +399,7 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
         glide(fov);
         // facing the way the car does, the camera behind the walker
         await walker.enter(door, heading);
-        walker.look(heading - Math.PI, 0.25);
+        camera.fov = WALK_FOV;
         camera.near = WALK_NEAR;
       }
       camera.updateProjectionMatrix();
@@ -395,7 +437,7 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
   /** is the walker standing near enough to the car to get in */
   const byCar = () => {
     if (!walker.active || !car?.loaded || car.active) return false;
-    const [x, , z] = walker.info.position;
+    const { x, z } = walker.feet;
     return Math.hypot(x - car.position.x, z - car.position.z) < REACH;
   };
   /** the middle of the nearest street wide enough for the car, and its heading, near (x, z) */
@@ -429,7 +471,15 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
     await drive(true);
   };
   const more = (opts.garage?.cars.length ?? 0) > 1;
-  const hint = () => (!car ? null : car.state === "driving" ? `E — get out${more ? " · G — next car" : ""}` : byCar() ? `E — drive the ${car.spec.name}` : walker.active ? "E — call the car" : null);
+  const hint = () => {
+    if (car?.state === "driving") return `E — get out${more ? " · G — next car" : ""}`;
+    if (!walker.active || walker.photoMode) return null;
+    if (walker.seated) return "2 — stand up";
+    if (car && byCar()) return `E — drive the ${car.spec.name}`;
+    const spot = sitSpot(walker.feet.x, walker.feet.z);
+    if (spot) return spot.kind === "bench" ? "2 — sit on bench" : "2 — sit by the water";
+    return car ? "E — call the car" : null;
+  };
   const onKey = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
@@ -461,7 +511,7 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
   /** the map camera on its way somewhere (`flyTo`), eased from where it was */
   let flight: { p0: THREE.Vector3; t0: THREE.Vector3; p1: THREE.Vector3; t1: THREE.Vector3; start: number; ms: number; arc: number } | null = null;
   const flyTo = (target: Vec3, from: Vec3 | number) => {
-    if (walker.active || car?.active) return;
+    if (!controls.enabled) return;
     const t1 = new THREE.Vector3(...target);
     let p1: THREE.Vector3;
     if (typeof from === "number") {
@@ -498,6 +548,16 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
   const endFlight = () => (flight = null);
   canvas.addEventListener("pointerdown", endFlight);
   canvas.addEventListener("wheel", endFlight, { passive: true });
+  // over another's name tag the cursor is a hand: a click there waves at them (the walker's `onClick`)
+  const onHover = (e: PointerEvent) => {
+    let want = "";
+    if (walker.active && document.pointerLockElement !== canvas) {
+      const r = canvas.getBoundingClientRect();
+      if (others.pick(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)) want = "pointer";
+    }
+    if (canvas.style.cursor !== want) canvas.style.cursor = want;
+  };
+  canvas.addEventListener("pointermove", onHover);
   let frames = 0;
   let last = 0;
   let lastDrawn = 0;
@@ -544,10 +604,13 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
     worldUniforms.uTime.value = (clock.t / 1000) % 100_000;
     for (const s of systems) s.update(dt);
     unglide();
-    if (walker.active) walker.update(dt);
-    others.update(dt);
+    // The walker continues to idle when viewed from above.
+    walker.update(dt);
+    // the others hear the player from where they stand; over the map, from the camera
+    others.update(dt, walker.active ? walker.feet : camera.position, !walker.photoMode);
     // the car steps the physics itself while driven; parked, it only keeps its lamps and pose
     car?.update(dt);
+    updateContacts(walker, car);
     glideOver(dt);
     fly(now);
     if (!walker.active && !car?.active) {
@@ -565,7 +628,7 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
       lastStatus = now;
       // among passers-by the player's name shows at any distance, so you can tell which one is you
       if (crowd && walker.active) {
-        const [x, , z] = walker.info.position;
+        const { x, z } = walker.feet;
         walker.company = crowd.anyoneNear(x, z, 12);
       }
       if (listeners.size) {
@@ -577,7 +640,7 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
           sunElevation: sky.position.elevation,
           distance: camera.position.distanceTo(controls.target),
           hint: hint(),
-          mode: car?.active ? "drive" : walker.active ? "walk" : "map",
+          mode: engine.mode,
           drive: car?.active ? dash(car) : null,
         };
         for (const fn of listeners) fn(status);
@@ -587,8 +650,8 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
   renderer.setAnimationLoop(tick);
 
   // on foot from the first frame, unless the URL asks for the map or the driver's seat
-  if (url.get("drive") === "1" && car) void drive(true);
-  else if (url.get("walk") !== "0") void walk(true);
+  const start = url.get("drive") === "1" && car ? drive(true) : url.get("walk") !== "0" ? walk(true) : null;
+  start?.catch(opts.onLoadError ?? console.error);
 
   const engine: Engine = {
     renderer,
@@ -597,7 +660,13 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
     quality,
     target: controls.target,
     get ready() {
-      return city.ready && frames >= READY_FRAMES;
+      return city.ready && frames >= READY_FRAMES && (controls.enabled || walker.active || !!car?.active);
+    },
+    get mode() {
+      return car?.active ? "drive" : walker.active ? "walk" : "map";
+    },
+    get focus() {
+      return car?.active ? car.position : walker.active ? walker.feet : controls.target;
     },
     setView,
     flyTo,
@@ -652,11 +721,26 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
     },
     setTyping(typing) {
       walker.setTyping(typing);
+      if (typing) car?.releaseKeys();
     },
     others,
     get walker() {
-      return Object.assign(walker.info, { look: (yaw: number, pitch?: number) => walker.look(yaw, pitch), teleport: (x: number, z: number) => walker.teleport(x, z) });
+      return Object.assign(walker.info, {
+        look: (yaw: number, pitch?: number) => walker.look(yaw, pitch),
+        teleport: (x: number, z: number) => walker.teleport(x, z),
+        wave: () => walker.wave(),
+        sit: (on?: boolean) => walker.sit(on),
+        dance: (on?: boolean) => walker.dance(on),
+        setPhoto: (on?: boolean) => walker.setPhoto(on),
+      });
     },
+    nearestSitSpot(x, z) {
+      return nearestSitSpot(spots, x, z);
+    },
+    get photoMode() {
+      return walker.photoMode;
+    },
+    onWaveAt: null,
     onStatus(fn) {
       listeners.add(fn);
       return () => listeners.delete(fn);
@@ -667,6 +751,8 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
       for (const e of inputs) canvas.removeEventListener(e, markInput);
       canvas.removeEventListener("pointerdown", endFlight);
       canvas.removeEventListener("wheel", endFlight);
+      canvas.removeEventListener("pointermove", onHover);
+      canvas.style.cursor = "";
       window.removeEventListener("keydown", onKey);
       walker.dispose();
       others.dispose();
@@ -679,6 +765,7 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
       mirrors.dispose();
       shadows.dispose();
       profiler.dispose();
+      disposeLoaders(renderer);
       renderer.dispose();
       listeners.clear();
     },

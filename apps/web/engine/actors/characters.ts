@@ -1,7 +1,5 @@
 import * as THREE from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
-import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
+import { loadersFor } from "../core/loaders";
 import { LOOKS } from "./looks";
 
 /**
@@ -114,11 +112,9 @@ export class Characters {
 
   /** Load and bake every character; the crowd draws nothing until it resolves. */
   async load(): Promise<void> {
-    const ktx2 = new KTX2Loader().setTranscoderPath("/basis/").detectSupport(this.renderer);
-    const loader = new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
+    const loader = loadersFor(this.renderer).models;
     const t0 = performance.now();
     const loaded = await Promise.all(CHARACTERS.map((c) => loader.loadAsync(c.url).then((g) => ({ c, g })).catch((e) => (console.warn(`[characters] ${c.name}:`, e), null))));
-    ktx2.dispose();
     if (this.disposed) return;
     for (const l of loaded) if (l) this.looks.push(this.bake(l.c, l.g.scene, l.g.animations));
     this.ready = this.looks.length > 0;

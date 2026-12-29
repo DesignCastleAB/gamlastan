@@ -1,13 +1,13 @@
 import * as THREE from "three";
+import { loadersFor } from "../core/loaders";
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils.js";
 import type { CityData } from "../city/osm-city";
 import { walkHeight, type HeightAt } from "../city/walk-height";
 import type { System } from "../core/system";
+import { Emotes } from "./emotes";
+import type { SitSpot } from "./sit-spots";
 import { lookUrl } from "./looks";
-import { dressFigure, figureClips, figureLoader, GAIT, JUMP_POSE, measureClips, playClip, STOCK_CLIP_SPEEDS, type Clip, type ClipMeasure } from "./walker";
-
-/** what another player may be doing: a clip, or an emote there is no clip for yet, which shows them standing */
-export type Pose = Clip | "wave" | "sit";
+import { dressFigure, figureClips, GAIT, JUMP_POSE, measureClips, playClip, STOCK_CLIP_SPEEDS, type Clip, type ClipMeasure, type Pose } from "./walker";
 
 /**
  * The other players, as the presence server reports them (lib/presence.ts
@@ -31,6 +31,14 @@ export type Pose = Clip | "wave" | "sit";
  * between its interpolated positions, over the stride measured on its clips,
  * as the walker's do: no skating at any pace.
  *
+ * **Emotes.** A `wave`, `sit` or `dance` on the wire is posed by hand on the
+ * clone's rig (actors/emotes.ts), exactly as the walker poses its own: a wave
+ * starts when the anim turns to `wave` and runs its course; a sit holds.
+ *
+ * **Earshot.** What someone says shows over their head only within `EARSHOT`
+ * of the player (the chat panel keeps every line); a click on a name tag
+ * (`pick`) is how the player waves at them.
+ *
  * `update` allocates nothing (rule 2): scratch lives on the instance.
  */
 
@@ -53,6 +61,8 @@ const TAG_NEAR = 8;
 const BUBBLE_MS = 6000;
 const BUBBLE_WRAP = 28;
 const BUBBLE_LINES = 3;
+/** a chat bubble shows only this near the player, m */
+const EARSHOT = 30;
 
 /** what one player is, on the wire and in the square */
 export interface OtherPlayer {
@@ -67,6 +77,7 @@ export interface OtherPlayer {
 }
 
 export interface OthersOptions {
+  sitSpot?: (x: number, z: number) => SitSpot | null;
   scene: THREE.Scene;
   camera: THREE.Camera;
   renderer: THREE.WebGLRenderer;
@@ -119,12 +130,18 @@ class Figure {
   readonly pos = new THREE.Vector3();
   facing = 0;
   anim: Pose = "idle";
+  /** the anim the frame before: a wave starts on the turn to `wave` */
+  private lastAnim: Pose = "idle";
+  /** the emotes posed on the clone's rig (actors/emotes.ts), once dressed */
+  private emotes: Emotes | null = null;
   // the tag
   private readonly canvas = document.createElement("canvas");
   private readonly tagTexture: THREE.CanvasTexture;
   readonly tag: THREE.Sprite;
   private bubble: string[] | null = null;
   private bubbleUntil = 0;
+  /** the bubble is drawn: the player is within earshot */
+  private bubbleHeard = false;
   private readonly prev = new THREE.Vector3();
 
   constructor(
@@ -143,6 +160,8 @@ class Figure {
     mat.name = "other-name";
     this.tag = new THREE.Sprite(mat);
     this.tag.name = `other:${name}:tag`;
+    // whose it is, for a click on it (`Others.pick`)
+    this.tag.userData.id = id;
     // the sprite grows upward from its foot: the name sits just over the head, a bubble above the name
     this.tag.center.set(0.5, 0);
     this.tag.position.y = 1.76 + 0.15;
@@ -164,6 +183,7 @@ class Figure {
     });
     this.unlimit = limitShadow?.(this.root, 6, casters) ?? null;
     this.mixer = new THREE.AnimationMixer(model);
+    this.emotes = new Emotes(model);
     for (const [name, clip] of asset.clips) this.actions.set(name, playClip(this.mixer, name, clip));
     this.tag.position.y = asset.height + 0.15;
   }
@@ -213,7 +233,7 @@ class Figure {
   }
 
   /** Pose the figure for this frame: at `pos`, facing `facing`, its legs keeping pace with the ground it covers. */
-  animate(dt: number, heightAt: HeightAt) {
+  animate(dt: number, heightAt: HeightAt, sitSpot: OthersOptions["sitSpot"]) {
     // a laggy or badly reported height is set down on the city's ground
     const ground = heightAt(this.pos.x, this.pos.z);
     if (Math.abs(this.pos.y - ground) > GROUND_SLACK) this.pos.y = ground;
@@ -229,7 +249,17 @@ class Figure {
 
     const air = this.anim === "jump";
     this.airTime = air ? this.airTime + dt : 0;
-    const dance = this.anim === "dance" && this.actions.has("dance") ? 1 : 0;
+    // a figure with a dance clip plays it; otherwise the dance, like the sit and the wave, is posed by hand
+    const danceClip = this.actions.has("dance");
+    const dance = this.anim === "dance" && danceClip ? 1 : 0;
+    if (this.anim === "wave" && this.lastAnim !== "wave") this.emotes?.wave();
+    // Both clients have the same seats. Use the snapped position from the
+    // snapshot, even while the figure is still easing over to it.
+    if (this.emotes && this.anim === "sit" && this.lastAnim !== "sit") {
+      const last = this.samples.at(-1)!;
+      this.emotes.seat = sitSpot?.(last.x, last.z)?.kind ?? "ground";
+    }
+    this.lastAnim = this.anim;
     const gs = this.groundSpeed;
     const moving = THREE.MathUtils.clamp(gs / 0.5, 0, 1);
     const runW = THREE.MathUtils.clamp((gs - GAIT.walk) / (GAIT.run - GAIT.walk), 0, 1);
@@ -262,19 +292,37 @@ class Figure {
       // a stride of the run held, or the clip's own flight played over the time the walker's physics keeps a body up (~0.7 s)
       jump.time = this.asset.heldJump ? d * JUMP_POSE.heldStride : d * (JUMP_POSE.from + (JUMP_POSE.to - JUMP_POSE.from) * THREE.MathUtils.clamp(this.airTime / 0.68, 0, 1));
     }
+    this.emotes?.restore();
     this.mixer.update(dt);
+    if (this.emotes) {
+      const off = this.emotes.update(dt, this.anim === "sit", this.anim === "dance" && !danceClip);
+      this.root.position.y -= off.drop;
+      if (off.forward) this.root.translateZ(off.forward);
+      this.root.rotation.y += off.turn;
+    }
   }
 
-  say(text: string, now: number) {
+  /** What they said, over the head — drawn only if `heard` (the player is within earshot), kept either way until it lapses. */
+  say(text: string, now: number, heard: boolean) {
     this.bubble = wrap(text, BUBBLE_WRAP, BUBBLE_LINES);
     this.bubbleUntil = now + BUBBLE_MS;
+    this.bubbleHeard = heard;
     this.drawTag();
   }
 
-  /** The tag faces the camera at a size it keeps beyond TAG_NEAR; shown to TAG_FAR, and the bubble while it lasts. */
-  tagFor(distance: number, now: number) {
+  /**
+   * The tag faces the camera at a size it keeps beyond TAG_NEAR; shown to
+   * TAG_FAR, and the bubble while it lasts — but only with the player (the
+   * `ear`) within earshot: walk up and it appears, walk off and it goes.
+   */
+  tagFor(distance: number, earDistance: number, now: number) {
     if (this.bubble && now > this.bubbleUntil) {
       this.bubble = null;
+      this.drawTag();
+    }
+    const heard = earDistance < EARSHOT;
+    if (this.bubble && heard !== this.bubbleHeard) {
+      this.bubbleHeard = heard;
       this.drawTag();
     }
     const show = distance < TAG_FAR;
@@ -303,8 +351,8 @@ class Figure {
     g.fill();
     g.fillStyle = "#f4f1ea";
     g.fillText(this.name, c.width / 2, nameY + nameH / 2 + 1);
-    // what they said, in a paler bubble over the name
-    if (this.bubble?.length) {
+    // what they said, in a paler bubble over the name, within earshot
+    if (this.bubble?.length && this.bubbleHeard) {
       g.font = "500 26px system-ui, -apple-system, 'Segoe UI', sans-serif";
       const line = 32;
       const padX = 18;
@@ -341,17 +389,20 @@ export class Others implements System {
   private readonly looks = new Map<string, Promise<LookAsset | null>>();
   private readonly assets: LookAsset[] = [];
   private readonly heightAt: HeightAt;
-  private readonly loader: ReturnType<typeof figureLoader>;
   private disposed = false;
   /** server time minus performance.now(), smoothed from the snapshots' arrival when no clock is given */
   private offset = 0;
   private offsetSet = false;
   private readonly camPos = new THREE.Vector3();
+  /** the player's ear: where earshot is judged from (the walker's feet; the camera when nobody walks) */
+  private readonly ear = new THREE.Vector3();
+  private readonly ray = new THREE.Raycaster();
+  private readonly ndc = new THREE.Vector2();
+  private readonly tags: THREE.Sprite[] = [];
 
   constructor(private readonly o: OthersOptions) {
     this.root.name = "others";
     this.heightAt = walkHeight(o.data);
-    this.loader = figureLoader(o.renderer);
     o.scene.add(this.root);
   }
 
@@ -398,9 +449,29 @@ export class Others implements System {
     }
   }
 
-  /** Show what a player said over their head, for a few seconds. */
+  /** Show what a player said over their head, for a few seconds — if they are within earshot. */
   say(id: string, text: string) {
-    this.figures.get(id)?.say(text, performance.now());
+    const f = this.figures.get(id);
+    f?.say(text, performance.now(), this.ear.distanceTo(f.pos) < EARSHOT);
+  }
+
+  /**
+   * Whose name tag is under the pointer, at these normalised device
+   * coordinates (−1..1, y up), or null: the name itself, not the bubble over it
+   * or the clear canvas round it. The nearest, where tags overlap.
+   */
+  pick(ndcX: number, ndcY: number): string | null {
+    const tags = this.tags;
+    tags.length = 0;
+    for (const f of this.figures.values()) if (f.tag.visible) tags.push(f.tag);
+    if (!tags.length) return null;
+    this.ray.setFromCamera(this.ndc.set(ndcX, ndcY), this.o.camera);
+    for (const hit of this.ray.intersectObjects(tags, false)) {
+      const uv = hit.uv;
+      // the name's pill sits in the bottom quarter of the tag's canvas (uv y up)
+      if (uv && uv.y < 0.3 && Math.abs(uv.x - 0.5) < 0.35) return hit.object.userData.id as string;
+    }
+    return null;
   }
 
   private clock(serverTime: number, now: number) {
@@ -411,16 +482,20 @@ export class Others implements System {
     } else this.offset += (o - this.offset) * 0.1;
   }
 
-  update(dtMs: number) {
+  /** A frame; `ear` is where the player listens from (their feet), the camera's place without one. */
+  update(dtMs: number, ear?: { readonly x: number; readonly y: number; readonly z: number }, showTags = true) {
     if (!this.figures.size) return;
     const dt = Math.min(dtMs / 1000, 1 / 20);
     const now = performance.now();
     const t = now + this.offset - DELAY_MS;
     this.camPos.setFromMatrixPosition(this.o.camera.matrixWorld);
+    if (ear) this.ear.set(ear.x, ear.y, ear.z);
+    else this.ear.copy(this.camPos);
     for (const f of this.figures.values()) {
       f.sample(t, now - f.heard > STALE_MS);
-      f.animate(dt, this.heightAt);
-      f.tagFor(this.camPos.distanceTo(f.pos), now);
+      f.animate(dt, this.heightAt, this.o.sitSpot);
+      if (showTags) f.tagFor(this.camPos.distanceTo(f.pos), this.ear.distanceTo(f.pos), now);
+      else f.tag.visible = false;
     }
   }
 
@@ -428,8 +503,8 @@ export class Others implements System {
   private look(name: string): Promise<LookAsset | null> {
     let p = this.looks.get(name);
     if (!p) {
-      p = this.loader
-        .load(lookUrl(name))
+      p = loadersFor(this.o.renderer).models
+        .loadAsync(lookUrl(name))
         .then((gltf) => {
           if (this.disposed) return null;
           const scene = gltf.scene;
@@ -482,7 +557,6 @@ export class Others implements System {
     }
     this.assets.length = 0;
     this.looks.clear();
-    this.loader.dispose();
     this.root.removeFromParent();
   }
 }

@@ -115,7 +115,12 @@ export function lampLit(m: THREE.Material) {
     Object.assign(shader.uniforms, lampLight, { uLamp: world.uLamp });
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", `#include <common>\n${PARS_VERTEX}`)
-      .replace("#include <project_vertex>", "#include <project_vertex>\nvLampPos = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+      .replace("#include <project_vertex>", /* glsl */ `#include <project_vertex>
+        #ifdef USE_INSTANCING
+          vLampPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
+        #else
+          vLampPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        #endif`);
     // uLamp may already be declared by the material's own hook
     const pars = shader.fragmentShader.includes("uniform float uLamp;") ? PARS_FRAGMENT.replace("uniform float uLamp;\n", "") : PARS_FRAGMENT;
     shader.fragmentShader = shader.fragmentShader

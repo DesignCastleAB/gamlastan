@@ -1,6 +1,7 @@
 import * as THREE from "three";
-import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
+import { loadersFor } from "../core/loaders";
 import { world } from "../render/uniforms";
+import { contactShadows } from "../render/contacts";
 import { lampLit } from "./lamp-light";
 import { weathered, type Weathering } from "./weathered";
 import { STATE_FRAGMENT, WALL_FRAGMENT, WALL_NORMAL, WALL_PARS, WALL_VERTEX } from "./wall-shader";
@@ -68,7 +69,7 @@ float groundNoise(vec2 p) {
 `;
 
 export class CityMaterials {
-  private readonly loader: KTX2Loader;
+  private readonly loader;
   private readonly made = new Map<CityRole, THREE.MeshStandardMaterial>();
 
   /**
@@ -82,7 +83,7 @@ export class CityMaterials {
     /** the wet street mirrors the town (render/mirror.ts) */
     private readonly mirror = false,
   ) {
-    this.loader = new KTX2Loader().setTranscoderPath("/basis/").detectSupport(renderer);
+    this.loader = loadersFor(renderer).textures;
   }
 
   /** Load one map and hand it to `use` when it arrives; the material draws plain until then. */
@@ -207,6 +208,7 @@ export class CityMaterials {
       };
     const wx = WEATHER[role];
     if (wx) weathered(m, wx, this.mirror);
+    if (wx?.puddles || role === "grass" || role === "bed") contactShadows(m);
     lampLit(m); // the street lanterns' light (city/lamp-light.ts)
     this.prepare(m);
     this.made.set(role, m);
@@ -391,6 +393,5 @@ export class CityMaterials {
       m.roughnessMap?.dispose();
       m.dispose();
     }
-    this.loader.dispose();
   }
 }

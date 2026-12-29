@@ -1,9 +1,7 @@
 import type RAPIER_NS from "@dimforge/rapier3d-compat";
 import * as THREE from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { loadersFor } from "../core/loaders";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
-import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { ROAD_LIFT } from "../city/roads";
 import { ASPHALT } from "../city/surface-map";
 import { groundAt, terrain } from "../city/terrain";
@@ -193,7 +191,7 @@ const DRIFT_CAMERA = 0.6;
 
 /** chase camera */
 const CAM_HEIGHT = 1.25;
-const CAM_DIST = 5.4;
+const CAM_DIST = 6.2;
 const CAM_DIST_FAST = 7.2;
 const CAM_PITCH = 0.2;
 const CAM_RADIUS = 0.25;
@@ -414,6 +412,9 @@ export class Car {
   get position(): THREE.Vector3 {
     return this.root.position;
   }
+  get halfExtents() {
+    return this.half;
+  }
 
   /** Load the car and park it (once); the walker's first steps call this, so there is a car to find. */
   preload(): Promise<void> {
@@ -511,9 +512,7 @@ export class Car {
   /** The car's model in the engine's frame: metres, facing +z, its wheels' bottoms at FLOOR, mid-car over the origin. */
   private async fetch(spec: CarSpec): Promise<THREE.Object3D> {
     if (spec.model.startsWith("builtin:")) return carScene(spec.model.slice(8) as Shape, spec.paint ?? "#8b9095");
-    const ktx2 = new KTX2Loader().setTranscoderPath("/basis/").detectSupport(this.o.renderer);
-    const gltf = await new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder).loadAsync(spec.model);
-    ktx2.dispose();
+    const gltf = await loadersFor(this.o.renderer).models.loadAsync(spec.model);
     const root = new THREE.Group();
     const inner = gltf.scene;
     if (spec.scale) inner.scale.multiplyScalar(spec.scale);
@@ -1378,7 +1377,12 @@ export class Car {
   private readonly onKeyUp = (e: KeyboardEvent) => {
     this.keys.delete(e.code);
   };
-  private readonly onBlur = () => this.keys.clear();
+  /** A key released in chat never reaches the window's keyup handler. */
+  readonly releaseKeys = () => this.keys.clear();
+  private readonly onBlur = () => {
+    this.releaseKeys();
+    this.dragging = false;
+  };
   private readonly onPointerDown = (e: PointerEvent) => {
     if (e.button !== 0) return;
     this.dragging = true;

@@ -263,6 +263,8 @@ const SHAPES: Shape[] = ["hatch", "estate", "hatch", "estate", "van"];
 
 export class StreetFurniture {
   readonly root = new THREE.Group();
+  /** The seats use the exact positions and orientations of the drawn benches. */
+  readonly benches: { x: number; z: number; facing: number }[] = [];
   /** what stands fast, for the physics */
   readonly posts: { x: number; z: number; y: number; r: number; h: number }[] = [];
   readonly movables: Movable[] = [];
@@ -314,6 +316,7 @@ export class StreetFurniture {
       if (n.k === "bench") {
         const h = facing(data, x, z);
         const y = top(x, z);
+        this.benches.push({ x, z, facing: h });
         benches.push({ m: put(x, y, z, h), x, z });
         for (const s of [-0.55, 0.55]) this.posts.push({ x: x + Math.cos(h) * s, z: z - Math.sin(h) * s, y, r: 0.3, h: 0.5 });
       } else if (n.k === "bikes") {

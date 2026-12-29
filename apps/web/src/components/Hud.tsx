@@ -33,8 +33,22 @@ const STATUS: Record<Connection, string | null> = {
 };
 
 export function Hud() {
+  const [sound, setSound] = useState<string | null>(null);
   const [photo, setPhoto] = useState(false);
   const [toast, setToast] = useState(false);
+  useEffect(() => {
+    let timer: number;
+    const change = (e: Event) => {
+      setSound((e as CustomEvent<boolean>).detail ? "City sound on" : "City muted");
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setSound(null), 1500);
+    };
+    window.addEventListener("gamlastan:sound", change);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("gamlastan:sound", change);
+    };
+  }, []);
 
   useEffect(() => {
     let timer: number | null = null;
@@ -64,6 +78,7 @@ export function Hud() {
 
   return (
     <div className="hud" aria-live="off" hidden={photo}>
+      {sound && !toast && <div className="hud-toast" role="status">{sound}</div>}
       {toast && (
         <div className="hud-toast" role="status">
           Photo mode — H to leave
@@ -255,6 +270,7 @@ const CONTROLS: Record<string, [string, string][]> = {
     ["P", "Map · click minimap to fly"],
     ["Esc", "Release mouse or go to map"],
     ["Enter", "Chat"],
+    ["N", "Toggle city sound"],
   ],
 };
 

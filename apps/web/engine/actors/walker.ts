@@ -197,6 +197,7 @@ export interface WalkerOptions {
   /** the nearest place to sit within reach of (x, z) (actors/sit-spots.ts), or null: `2` then sits on the ground */
   sitSpot?: (x: number, z: number) => SitSpot | null;
   /** a click on the canvas at these normalised device coordinates: true when something under it (another's name tag) took the click */
+  onStep?: (at: THREE.Vector3, speed: number, foot: number, landing: boolean) => void;
   onClick?: (ndcX: number, ndcY: number) => boolean;
 }
 
@@ -505,6 +506,7 @@ export class Walker {
     // down after a fall or a jump: the knees take it, harder the faster he came down, and it costs a little way
     if (this.grounded && this.airTime > LAND_MIN) {
       this.landT = 0;
+      this.o.onStep?.(this.pos, this.groundSpeed, 0, true);
       this.landHard = THREE.MathUtils.clamp(-this.vel.y / 12, 0.35, 1);
       const keep = 1 - 0.2 * this.landHard;
       this.vel.x *= keep;
@@ -587,7 +589,10 @@ export class Walker {
       const wd = walk.getClip().duration;
       const rd = runA.getClip().duration;
       const stride = THREE.MathUtils.lerp(this.walkSpeed * wd, this.runSpeed * rd, runW);
+      const previous = Math.floor(this.phase * 2);
       this.phase = (this.phase + (speed / stride) * dt) % 1;
+      const foot = Math.floor(this.phase * 2);
+      if (foot !== previous && this.grounded && speed > 0.3 && this.landT > 0.14) this.o.onStep?.(this.pos, speed, foot, false);
       walk.time = this.phase * wd;
       runA.time = this.phase * rd;
     }

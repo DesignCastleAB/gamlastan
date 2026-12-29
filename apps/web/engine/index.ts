@@ -8,6 +8,7 @@ import type { System } from "./core/system";
 import { SkySystem } from "./render/sky";
 import { stockholmTimeOfDay } from "./render/sun";
 import { VIEWS, type EngineView } from "./camera/views";
+import { CityAudio } from "./actors/city-audio";
 import { Crowd } from "./actors/city-people";
 import { Shadows } from "./render/shadows";
 import { updateContacts } from "./render/contacts";
@@ -62,6 +63,7 @@ export interface Engine {
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;
   readonly quality: Quality;
+  readonly sound: CityAudio["state"];
   readonly ready: boolean;
   readonly mode: EngineStatus["mode"];
   /** Live coordinates for the minimap, without copying an actor's full state each frame. */
@@ -282,12 +284,14 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
     engine.onWaveAt?.(id);
     return true;
   };
-  const walker = new Walker({ scene, camera, canvas, renderer, data, prepare: prepareActor, physics: cityPhysics, limitShadow, model: opts.model, name: opts.name, sitSpot, onClick: tagClick });
+  const soft = softGround(data);
+  const sound = new CityAudio(data, soft, !!crowd);
+  const walker = new Walker({ onStep: sound.step.bind(sound), scene, camera, canvas, renderer, data, prepare: prepareActor, physics: cityPhysics, limitShadow, model: opts.model, name: opts.name, sitSpot, onClick: tagClick });
   // and a car to drive, if the engine was given one: E beside it gets in, C from the map (or `?drive=1`) goes straight to it
   // and everyone else in the room, as the presence server reports them (actors/others.ts)
   const others = new Others({ scene, camera, renderer, data, prepare: prepareActor, limitShadow, sitSpot });
   const first = opts.garage ? pickCar(opts.garage, url.get("car") ?? opts.car ?? null) : null;
-  const car = first ? new Car({ spec: first, stepped: () => props?.update(), scene, camera, canvas, renderer, prepare: prepareActor, physics: cityPhysics, limitShadow, soft: softGround(data) }) : null;
+  const car = first ? new Car({ spec: first, stepped: () => props?.update(), scene, camera, canvas, renderer, prepare: prepareActor, physics: cityPhysics, limitShadow, soft }) : null;
   if (pipeline.air) pipeline.air.beam = () => car?.beam ?? null;
   const ORBIT_NEAR = camera.near;
   const ORBIT_FOV = camera.fov;
@@ -484,7 +488,8 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
     if (e.repeat) return;
-    if (e.code === "KeyP" && !car?.active) void walk();
+    if (e.code === "KeyN") sound.toggle();
+    else if (e.code === "KeyP" && !car?.active) void walk();
     else if ((e.code === "KeyE" || e.code === "KeyF") && car) {
       // E always does something: out if driving, in if beside the car; on foot and far from it, the
       // car is brought to the nearest street beside you; from the map, straight into the driver's seat
@@ -610,6 +615,7 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
     others.update(dt, walker.active ? walker.feet : camera.position, !walker.photoMode);
     // the car steps the physics itself while driven; parked, it only keeps its lamps and pose
     car?.update(dt);
+    sound.update(engine.focus, camera, engine.mode);
     updateContacts(walker, car);
     glideOver(dt);
     fly(now);
@@ -659,6 +665,7 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
     camera,
     quality,
     target: controls.target,
+    get sound() { return sound.state; },
     get ready() {
       return city.ready && frames >= READY_FRAMES && (controls.enabled || walker.active || !!car?.active);
     },
@@ -754,6 +761,7 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
       canvas.removeEventListener("pointermove", onHover);
       canvas.style.cursor = "";
       window.removeEventListener("keydown", onKey);
+      sound.dispose();
       walker.dispose();
       others.dispose();
       car?.dispose();

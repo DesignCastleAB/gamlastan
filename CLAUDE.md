@@ -34,6 +34,15 @@ The raw map data (`apps/web/assets-src/`) is not in git and OpenStreetMap
 changes daily: an area fetched again is not the area that was built. Rebuild an
 existing area only when asked to.
 
+The roads' layout (`apps/web/world/roads.json`: lanes, kerbs, crossings) is made
+by `city:roads` from OpenStreetMap too; do not edit it by hand.
+
+## Adding a car
+
+Run `pnpm --filter web car:add -- --file <x.glb> …` (`README.md`, "The garage")
+rather than editing `apps/web/world/cars.json`. If it refuses, put what it asks
+for to whoever asked; never make up a model's author or licence.
+
 ## Git safety
 
 **Never run any of these without first satisfying (a) or (b):**

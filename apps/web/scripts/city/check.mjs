@@ -12,7 +12,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { elevationFile, envKey, loadAreas, rawFile, web } from "./areas.mjs";
+import { elevationFile, envKey, loadAreas, rawFile, roadsFile, web } from "./areas.mjs";
 
 /** the engine's close water is a 2600 m square on the origin, its far plane 2400 m out (engine/render/water.ts, sky.ts) */
 const REACH = 1250;
@@ -47,6 +47,9 @@ export function checkAreas(ids = []) {
       if (r.ground.source === "flat") quality.push({ what: "No ground heights: its land is built level, at the quay.", give: 'Either put GOOGLE_MAPS_API_KEY (Elevation API enabled) in apps/web/.env, set its `ground` to { "source": "google" } and run `pnpm --filter web city:heights`; or pin heights by hand on its named streets and squares, as scripts/city/ground/gamla-stan.json does.' });
       else if (r.ground.source === "google" && !existsSync(elevationFile(a.id))) quality.push({ what: "Its heights are to come from Google, and have not been fetched: its land is built level.", give: envKey("GOOGLE_MAPS_API_KEY") ? "Run `pnpm --filter web city:heights`, then `city:build`." : "Put GOOGLE_MAPS_API_KEY (Elevation API enabled) in apps/web/.env, then run `pnpm --filter web city:heights` and `city:build`." });
       else if (r.ground.nodes && r.ground.pinned / r.ground.nodes < 0.01) quality.push({ what: "Almost none of its ground has a height given: it is built nearly level.", give: "Give it more heights (see `ground` in scripts/city/areas.mjs)." });
+
+      // the roads: areas kept as built have theirs in world/roads.json already
+      if (r.carRoads && !r.keptAsBuilt && !existsSync(roadsFile(a.id))) quality.push({ what: "Its roads' lanes, crossings and signals have not been fetched: its streets are plain asphalt ribbons, without kerbs or markings.", give: `Run \`pnpm --filter web city:fetch ${a.id} --roads\`, then \`pnpm --filter web city:roads\`.` });
 
       // the houses
       if (r.heightsGuessed !== null && r.wholeBuildings && r.heightsGuessed / r.wholeBuildings > 0.3) quality.push({ what: `${r.heightsGuessed} of its ${r.wholeBuildings} buildings have no height or storey count in OpenStreetMap: they are built as five storeys, Gamla Stan's own guess.`, give: "Say how tall the area's houses usually are, or map the heights in OpenStreetMap and fetch again." });

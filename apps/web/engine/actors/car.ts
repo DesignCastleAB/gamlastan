@@ -398,6 +398,15 @@ export class Car {
   get active() {
     return this.state === "driving" || this.state === "leaving";
   }
+  /** the headlights, for the light they throw in the air (render/volumetric.ts) */
+  get beam(): { on: number; position: THREE.Vector3; direction: THREE.Vector3 } | null {
+    if (!this.active || this.spot.intensity < 1) return null;
+    this.spot.getWorldPosition(this.beamAt.position);
+    this.spot.target.getWorldPosition(this.beamAt.direction).sub(this.beamAt.position).normalize();
+    this.beamAt.on = this.spot.intensity / 60;
+    return this.beamAt;
+  }
+  private readonly beamAt = { on: 0, position: new THREE.Vector3(), direction: new THREE.Vector3() };
   get loaded() {
     return this.state !== "off" && this.state !== "loading";
   }

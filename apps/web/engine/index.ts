@@ -10,6 +10,7 @@ import { VIEWS, type EngineView } from "./camera/views";
 import { Crowd } from "./actors/city-people";
 import { Shadows } from "./render/shadows";
 import { Pipeline } from "./render/pipeline";
+import { Mirrors } from "./render/mirrors";
 import { Water } from "./render/water";
 import { Clouds } from "./render/clouds";
 import { Weather, type WeatherKind } from "./render/weather";
@@ -221,7 +222,12 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
   const crowdCount = url.has("light") ? 0 : Number(url.get("crowd") ?? opts.crowd ?? DEFAULT_CROWD) || 0;
   const crowd = crowdCount > 0 ? new Crowd(renderer, data, camera, crowdCount, prepare) : null;
   if (crowd) scene.add(crowd.root);
-  const pipeline = new Pipeline(renderer, scene, camera, quality);
+  const pipeline = new Pipeline(renderer, scene, camera, quality, sky, shadows);
+  const mirrors = new Mirrors(renderer, scene, camera, quality, city, {
+    // under the water's mirror nothing of the water itself; and what is too small or too thin to be missed there
+    water: [water.mesh, water.far, weather.object, ...(crowd ? [crowd.root] : [])],
+    street: [weather.object, water.mesh, water.far],
+  });
   const systems: System[] = [weather, sky, city, ...(crowd ? [crowd] : []), water, ...(clouds ? [clouds] : [])];
   const profiler = new Profiler(renderer, url.has("stats"));
 
@@ -249,6 +255,7 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
   const others = new Others({ scene, camera, renderer, data, prepare, limitShadow });
   const first = opts.garage ? pickCar(opts.garage, url.get("car") ?? opts.car ?? null) : null;
   const car = first ? new Car({ spec: first, stepped: () => props?.update(), scene, camera, canvas, renderer, prepare, physics: cityPhysics, limitShadow, soft: softGround(data) }) : null;
+  if (pipeline.air) pipeline.air.beam = () => car?.beam ?? null;
   const ORBIT_NEAR = camera.near;
   /** on foot or at the wheel: near enough for a camera backed against a wall, far enough to keep depth precision */
   const WALK_NEAR = 0.2;
@@ -549,6 +556,7 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
     }
 
     profiler.beginFrame();
+    mirrors.render(car?.active ? car.position : null);
     pipeline.render(dt);
     profiler.endFrame(dt, now);
     frames++;
@@ -668,6 +676,7 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
       controls.dispose();
       for (const s of systems) s.dispose();
       pipeline.dispose();
+      mirrors.dispose();
       shadows.dispose();
       profiler.dispose();
       renderer.dispose();

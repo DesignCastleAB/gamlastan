@@ -36,7 +36,12 @@ run over every package.
 - **P** or **Esc** hands the camera to the map, over the roofs; **P** again
   takes you back down to where you stood. Over the map, drag to orbit, wheel
   to zoom, and click the minimap to fly somewhere.
-- `?walk=0` opens on the map; `?t=0.85` sets the time of day (0..1);
+- **E** by the car gets in, and out again. At the wheel **W/S** drive and
+  brake (**S** again reverses), **A/D** steer, **Space** is the handbrake and
+  **G** changes to the next car in the garage. `?drive=1` starts at the wheel;
+  `?car=<id>` picks the car.
+- `?weather=clear|overcast|rain|snow` sets the weather;
+  `?walk=0` opens on the map; `?t=0.85` sets the time of day (0..1);
   `?speed=600` runs the clock faster; `?crowd=0` empties the streets;
   `?q=low|medium|high` picks a quality preset.
 
@@ -46,15 +51,33 @@ run over every package.
 apps/web            the game: Next.js + three.js
   engine/           the renderer — plain three, one loop, no React
     city/           Gamla Stan from the OSM data: walls, roofs, façades, ground, lanterns, trees
-    actors/         the walker, the street crowd, the car (no model shipped)
-    render/         sky, sun, water, clouds, weather, shadows, post chain
+    actors/         the walker, the street crowd, the car, its engine and gearbox, the garage
+    render/         sky, sun, water, clouds, weather, shadows, mirrors, light in the air, bloom, grade
     physics/        Rapier colliders for the city, shared by walker and car
-  world/            gamla-stan.json, the city as the engine reads it
+  world/            gamla-stan.json, the city as the engine reads it; roads.json, its roads as planned; cars.json, the garage
   src/              the React shell: one canvas, a minimap, a tiny store
   scripts/city/     the pipeline that builds world/gamla-stan.json
 apps/server         the presence server (rooms, positions, chat)
 packages/protocol   the messages the two speak
 ```
+
+## The garage
+
+The cars are data: `world/cars.json` lists each with its data sheet (mass,
+torque, gears, driven wheels, grip), and the same physics drives them all. The
+Porsche 911 (by Karol Miklas, CC BY-SA 4.0, credited on screen while driven)
+is the first; the others are built in code. To add one:
+
+```
+pnpm --filter web car:add -- --file volvo.glb --inspect
+pnpm --filter web car:add -- --file volvo.glb --name "Volvo 240" --credit "Volvo 240 by …" --licence "CC BY 4.0" \
+    --mass 1300 --torque 190 --drive rwd --front wheel_fl,wheel_fr --rear wheel_rl,wheel_rr
+pnpm --filter web car:add -- --remove volvo-240
+```
+
+It refuses a model without wheels to turn, of the wrong size, too heavy to
+download, or without a licence, and says what to give (`scripts/car-add.ts`
+lists every option).
 
 ## The city pipeline
 
@@ -76,6 +99,12 @@ from, and how its car roads are told from its lanes
   streets are car roads, planted trees and the terrain grid
   (`scripts/city/osm-build.ts`). An area with no raw data here is kept exactly
   as the world file has it; `--keep id,id` or `--keep-built` keeps others too.
+- `pnpm --filter web city:fetch [id …] --roads` asks for the roads' own detail
+  (lanes, turn arrows, crossings, signals, kerbs, sidewalks, parking) and
+  `pnpm --filter web city:roads` lays it out as `world/roads.json`:
+  carriageways, pavements and markings (`scripts/city/roads.ts`).
+  `city:drive` drives every road end to end without a browser (`PART=1/4` for
+  a quarter of them, `CAR=<id>` for another car).
 - `pnpm --filter web city:check` says what each area has and what it lacks.
 - `city:textures`, `city:texgen`, `city:facades`, `city:heroes`,
   `city:ground` and `city:trees` make the KTX2 texture sets under

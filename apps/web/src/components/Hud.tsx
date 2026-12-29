@@ -195,6 +195,8 @@ function Players() {
 const CONTROLS: [string, string][] = [
   ["WASD / arrows", "walk"],
   ["Shift", "run"],
+  ["E", "get in or out of the car"],
+  ["G", "next car, at the wheel"],
   ["Space", "jump"],
   ["mouse", "look (click the city to lock the pointer)"],
   ["wheel", "camera in and out"],

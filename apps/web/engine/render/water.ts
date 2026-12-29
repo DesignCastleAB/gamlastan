@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { Quality } from "../core/quality";
 import type { System } from "../core/system";
+import { waterMirror } from "./mirror";
 import { world } from "./uniforms";
 
 /**
@@ -10,7 +11,9 @@ import { world } from "./uniforms";
  * calmer and darker on the fresh side, bluer and rougher on the Baltic side.
  * Gerstner waves are summed in the vertex shader, their count set by the
  * quality preset; normals come from the same sum, so the sky's reflection
- * (the PBR environment, with fresnel) rides on the waves. Each vertex knows
+ * (the PBR environment, with fresnel) rides on the waves — and, on med and
+ * high, the town's: a planar reflection (render/mirror.ts) read where each
+ * wave's slope sends it. Each vertex knows
  * how far it is from the nearest shore — baked once from the islands' outlines — which
  * gives the colour its depth and puts foam against the quays.
  */
@@ -54,7 +57,7 @@ export class Water implements System {
     const waves = Math.max(1, q.waves);
     this.material.customProgramCacheKey = () => `water-${waves}`;
     this.material.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, world);
+      Object.assign(shader.uniforms, world, waterMirror);
       shader.vertexShader = shader.vertexShader
         .replace(
           "#include <common>",
@@ -121,6 +124,9 @@ export class Water implements System {
           varying vec3 vWaterPos;
           uniform float uTime;
           uniform float uNight;
+          uniform sampler2D uMirror;
+          uniform mat4 uMirrorMatrix;
+          uniform float uMirrorOn;
           float wh(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
           float wn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
             return mix(mix(wh(i), wh(i + vec2(1, 0)), f.x), mix(wh(i + vec2(0, 1)), wh(i + vec2(1, 1)), f.x), f.y); }`,
@@ -161,6 +167,24 @@ export class Water implements System {
           "#include <roughnessmap_fragment>",
           /* glsl */ `#include <roughnessmap_fragment>
           roughnessFactor = mix(0.04, 0.35, smoothstep(0.3, 0.8, wn(vWaterPos.xz * 0.05 + uTime * 0.02)) * 0.4);`,
+        )
+        .replace(
+          "#include <aomap_fragment>",
+          /* glsl */ `
+          if (uMirrorOn > 0.5) {
+            vec4 mp = uMirrorMatrix * vec4(vWaterPos.x, 0.0, vWaterPos.z, 1.0);
+            vec3 nw = inverseTransformDirection(normal, viewMatrix);
+            float far = length(vViewPosition);
+            // a slope throws the reflection aside, less on the screen the further off it is; and stretches it towards the eye
+            vec2 bend = nw.xz * vec2(0.5, 0.9) * mix(0.55, 0.16, smoothstep(10.0, 220.0, far));
+            vec2 muv = mp.xy / mp.w + bend;
+            vec2 smear = vec2(0.0, 0.006 + 0.02 * roughnessFactor);
+            vec3 m = (texture2D(uMirror, muv).rgb * 2.0 + texture2D(uMirror, muv + smear).rgb + texture2D(uMirror, muv - smear).rgb) * 0.25;
+            float nv = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
+            float fres = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
+            reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, min(m, vec3(16.0)) * fres, (1.0 - 0.8 * smoothstep(0.6, 0.95, diffuseColor.r)));
+          }
+          #include <aomap_fragment>`,
         );
     };
 

@@ -44,6 +44,9 @@ const FOG = {
   overcast: new THREE.Color("#8e979e"),
 };
 
+/** how much of the exposure a high midsummer sun takes away */
+const NOON_STOP = 0.12;
+
 /** The dome over the Preetham sky after sunset: horizon and zenith, at dusk, in the blue hour, and at night. */
 const DOME = {
   dusk: { horizon: new THREE.Color("#ff9a55"), zenith: new THREE.Color("#3e3a72") },
@@ -63,6 +66,12 @@ export class SkySystem implements System {
   overcast = 0;
   /** extra fog from the weather: mist, rain, snow */
   mist = 0;
+  /** 0..1: how much of the golden hour it is */
+  golden = 0;
+  /** the way to the light that shines now, the sun or the moon, for the lit air (render/volumetric.ts) */
+  get lightDirection(): THREE.Vector3 {
+    return this.lightDir;
+  }
   /** told each time the environment map is re-baked (the water holds its own reference) */
   onEnvironment: ((env: THREE.Texture) => void) | null = null;
 
@@ -191,7 +200,7 @@ export class SkySystem implements System {
     else this.lightDir.copy(this.dir);
     this.sun.position.copy(this.lightDir).multiplyScalar(900);
     // an overcast day keeps a quarter of its sun: soft shadows, the light flat but not dim (the sky makes it up)
-    const sunStrength = 3.2 * day * (1 - this.overcast * 0.75);
+    const sunStrength = 5.4 * day * (1 - this.overcast * 0.75);
     // a full moon's cold light, a clear Nordic night: enough to shape the roofs and the squares, not to flood
     // them — the town is read by the sky's glow (the dome, hemi) and its own lamps and windows
     const moonStrength = 0.4 * THREE.MathUtils.smoothstep(this.night, 0.5, 1);
@@ -228,6 +237,7 @@ export class SkySystem implements System {
 
     // fog: the horizon's colour, thickening with the weather
     const golden = THREE.MathUtils.smoothstep(el, -0.02, 0.1) * (1 - THREE.MathUtils.smoothstep(el, 0.12, 0.35));
+    this.golden = golden;
     this.fog.color
       .copy(FOG.day)
       .lerp(FOG.golden, golden)
@@ -239,6 +249,9 @@ export class SkySystem implements System {
     // a fixed curve of the sun's height, never auto-exposure: a bright noon, and the camera opening up through
     // the dusk so the lamps' pools and the lit windows carry the night (the post chain doubles it, render/pipeline.ts)
     this.renderer.toneMappingExposure = THREE.MathUtils.lerp(0.68, 0.95, 1 - THREE.MathUtils.smoothstep(el, -0.12, 0.02));
+    // and stopping down as the sun climbs: a midsummer noon has several times a December one's light, and would burn the
+    // plaster and the paving out
+    this.renderer.toneMappingExposure *= 1 - NOON_STOP * THREE.MathUtils.smoothstep(el, 0.12, 0.75) * (1 - 0.35 * this.overcast);
 
     if (this.dir.angleTo(this.baked) > REBAKE_RAD || Math.abs(this.overcast - this.bakedOvercast) > 0.05) this.rebake();
   }
@@ -247,7 +260,12 @@ export class SkySystem implements System {
     this.baked.copy(this.dir);
     this.bakedOvercast = this.overcast;
     this.skyScene.add(this.sky);
+    // without the sun's disc: it is thousands of times the sky's brightness, and baked in it lit the town from
+    // every reflection with no shadow anywhere, drowning the real sun (the directional light)
+    const disc = this.sky.material.uniforms.showSunDisc;
+    if (disc) disc.value = 0;
     const next = this.pmrem.fromScene(this.skyScene, 0, 0.1, 30_000, { size: this.quality.envSize });
+    if (disc) disc.value = 1;
     this.scene.add(this.sky);
     this.envTarget?.dispose();
     this.envTarget = next;
@@ -256,7 +274,7 @@ export class SkySystem implements System {
     // the sky's light on every surface: strong enough by day that a shaded alley is not mud, lifted through
     // twilight when the scattering model dims faster than the real sky, and carried at night by the dome
     const el = this.position.elevation;
-    this.scene.environmentIntensity = (0.6 + 1.0 * (1 - THREE.MathUtils.smoothstep(el, -0.12, 0.15))) * (1 - this.night * 0.25);
+    this.scene.environmentIntensity = (0.45 + 1.15 * (1 - THREE.MathUtils.smoothstep(el, -0.12, 0.15))) * (1 - this.night * 0.25);
   }
 
   dispose() {

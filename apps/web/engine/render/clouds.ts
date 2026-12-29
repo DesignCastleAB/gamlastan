@@ -28,8 +28,8 @@ export class Clouds implements System {
       uniforms: this.u,
       transparent: true,
       depthWrite: false,
-      // it sits on the far plane (xyww below), behind everything by construction
-      depthTest: false,
+      // it sits on the far plane (xyww below), and is tested against the town: a transparent thing is drawn
+      // after everything solid whatever its renderOrder, and untested an overcast sky lay over the trees
       side: THREE.BackSide,
       defines: { STEPS: Math.max(1, steps) },
       vertexShader: /* glsl */ `

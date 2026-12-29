@@ -25,16 +25,16 @@
  * QUALITY — is what to ask of whoever wanted the area: the command builds what it can and
  * reports the rest; it does not guess.
  *
- * The roads are OpenStreetMap's own: every street, bridge and flight of steps where it really
+ * The roads are OpenStreetMap's own, with the lanes, crossings and signals it maps (city:roads): every street, bridge and flight of steps where it really
  * runs and as wide as it is mapped, the car roads asphalt and the rest setts. The check says
  * whether the new area can be reached by road from the old.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
-import { areaProblems, elevationFile, envKey, loadAreas, overpass, rawFile, saveAreas, web } from "./areas.mjs";
+import { areaProblems, elevationFile, envKey, loadAreas, overpass, rawFile, roadsFile, saveAreas, web } from "./areas.mjs";
 import { checkAreas, printCheck } from "./check.mjs";
 import { fetchGround } from "./ground-fetch.mjs";
-import { fetchArea } from "./osm-fetch.mjs";
+import { fetchArea, fetchRoads } from "./osm-fetch.mjs";
 
 const argv = process.argv.slice(2).filter((a) => a !== "--");
 const flag = (name) => argv.includes(`--${name}`);
@@ -60,8 +60,8 @@ if (opt("remove")) {
   if (i === 0) ask([`another area to remove: ${id} is the first, the one the world's origin and the others' roads are measured from`]);
   cfg.areas.splice(i, 1);
   saveAreas(cfg);
-  for (const f of [rawFile(id), elevationFile(id)]) if (existsSync(f)) rmSync(f);
-  console.log(`[extend] ${id} removed from world/areas.json; run \`pnpm --filter web city:build\` to rebuild the world without it`);
+  for (const f of [rawFile(id), elevationFile(id), roadsFile(id)]) if (existsSync(f)) rmSync(f);
+  console.log(`[extend] ${id} removed from world/areas.json; run \`pnpm --filter web city:build\`, then \`city:roads\`, to rebuild the world without it`);
   process.exit(0);
 }
 
@@ -151,6 +151,13 @@ if (area.ground.source === "google") {
     console.error(`[extend] heights: ${e.message}`);
   }
 }
+// how its roads are laid out: lanes, crossings, signals (scripts/city/roads.ts); without it they are plain ribbons
+try {
+  if (!(flag("no-fetch") && existsSync(roadsFile(area.id)))) await fetchRoads(area);
+} catch (e) {
+  console.error(`[extend] road plan: ${e.message}`);
+  console.error(`[extend] run \`pnpm --filter web city:fetch ${area.id} --roads\` and \`pnpm --filter web city:roads\` when the servers answer`);
+}
 if (!flag("no-build")) {
   const built = spawnSync("pnpm", ["exec", "tsx", "scripts/city/osm-build.ts", "--keep-built"], { cwd: web, stdio: "inherit", env: { ...process.env, NODE_NO_WARNINGS: "1" } });
   if (built.status !== 0) {
@@ -158,6 +165,7 @@ if (!flag("no-build")) {
     process.exit(1);
   }
 }
+if (!flag("no-build") && existsSync(roadsFile(area.id))) spawnSync("pnpm", ["exec", "tsx", "scripts/city/roads.ts"], { cwd: web, stdio: "inherit", env: { ...process.env, NODE_NO_WARNINGS: "1" } });
 const res = checkAreas([area.id]);
 printCheck(res);
 process.exit(res.ok ? 0 : 1);

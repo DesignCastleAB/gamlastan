@@ -431,6 +431,13 @@ export class Others implements System {
     return this.figures.size;
   }
 
+  readonly seatedAt = (seat: SitSpot) => {
+    for (const f of this.figures.values()) {
+      if (f.anim === "sit" && Math.hypot(f.pos.x - seat.x, f.pos.z - seat.z) < 0.7) return true;
+    }
+    return false;
+  };
+
   /** Every garage initially parks in the same bay on Skeppsbron. */
   drivingNear(p: THREE.Vector3) {
     for (const f of this.figures.values()) {

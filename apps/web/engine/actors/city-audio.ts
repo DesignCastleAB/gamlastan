@@ -43,6 +43,7 @@ export class CityAudio {
   private nextMix = 0;
   private bellAt = 9;
   private gullAt = 4;
+  private hornAt = 5;
   private lastStep = -1;
   private steps = 0;
   private muted = false;
@@ -144,7 +145,25 @@ export class CityAudio {
     }
   }
 
-  update(p: Point, camera: Camera, mode: "walk" | "drive" | "map") {
+  private horn(ctx: AudioContext, pan: number, level: number) {
+    const stereo = ctx.createStereoPanner();
+    stereo.pan.value = pan;
+    stereo.connect(this.output!);
+    const t = ctx.currentTime;
+    for (const hz of [128, 192, 256, 384, 512]) {
+      const o = ctx.createOscillator(), gain = ctx.createGain();
+      o.frequency.setValueAtTime(hz, t);
+      o.frequency.linearRampToValueAtTime(hz * 0.984, t + 1.35);
+      gain.gain.setValueAtTime(0, t);
+      gain.gain.linearRampToValueAtTime(level * 128 / hz, t + 0.11);
+      gain.gain.setTargetAtTime(0, t + 1.17, 0.23);
+      o.connect(gain).connect(stereo);
+      o.start(t);
+      o.stop(t + 3.5);
+    }
+  }
+
+  update(p: Point, camera: Camera, mode: "walk" | "drive" | "map", ferry: Point) {
     const ctx = this.ctx;
     if (!ctx || this.muted || document.hidden || ctx.state !== "running" || ctx.currentTime < this.nextMix) return;
     const now = ctx.currentTime;
@@ -165,6 +184,11 @@ export class CityAudio {
     if (now > this.gullAt && distance < 95 && mode !== "map") {
       this.play("gull", 0.45 * (1 - 0.72 * night), pan(dx, dz), 0.83 + Math.random() * 0.32);
       this.gullAt = now + 21 + Math.random() * 42;
+    }
+    const vesselDistance = Math.hypot(ferry.x - p.x, ferry.z - p.z);
+    if (now > this.hornAt && vesselDistance < 115 && mode !== "map") {
+      this.horn(ctx, pan(ferry.x - p.x, ferry.z - p.z), 0.061 * falloff(vesselDistance, 165));
+      this.hornAt = now + 130;
     }
     if (now > this.bellAt) {
       const x = -37 - p.x, z = -83 - p.z;

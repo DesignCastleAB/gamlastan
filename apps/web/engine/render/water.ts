@@ -42,7 +42,7 @@ export class Water implements System {
   readonly material: THREE.MeshStandardMaterial;
 
   /** `shores`: every outline the water meets: the islands' quays */
-  constructor(shores: XZ[][], q: Quality) {
+  constructor(shores: XZ[][], q: Quality, ferry: THREE.Vector4) {
     const g = new THREE.PlaneGeometry(SIZE, SIZE, SEGMENTS, SEGMENTS).rotateX(-Math.PI / 2);
     const pos = g.getAttribute("position") as THREE.BufferAttribute;
     const shore = new Float32Array(pos.count);
@@ -57,7 +57,7 @@ export class Water implements System {
     const waves = Math.max(1, q.waves);
     this.material.customProgramCacheKey = () => `water-${waves}`;
     this.material.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, world, waterMirror);
+      Object.assign(shader.uniforms, world, waterMirror, { uFerry: { value: ferry } });
       shader.vertexShader = shader.vertexShader
         .replace(
           "#include <common>",
@@ -124,6 +124,7 @@ export class Water implements System {
           varying vec3 vWaterPos;
           uniform float uTime;
           uniform float uNight;
+          uniform vec4 uFerry;
           uniform sampler2D uMirror;
           uniform mat4 uMirrorMatrix;
           uniform float uMirrorOn;
@@ -145,6 +146,16 @@ export class Water implements System {
             float n = wn(vWaterPos.xz * 0.9 + uTime * 0.3) * 0.6 + wn(vWaterPos.xz * 2.7 - uTime * 0.2) * 0.4;
             float foam = smoothstep(0.55, 0.9, n) * (1.0 - smoothstep(0.5, 3.5, vShore));
             foam += smoothstep(0.32, 0.5, vWaterPos.y) * smoothstep(0.6, 0.9, n) * 0.6;
+            // A broken bow wave and twin trails of foam in the ferry's frame.
+            vec2 rel = vWaterPos.xz - uFerry.xy;
+            if (dot(rel, rel) < 3600.0) {
+              float aft = 10.0 - dot(rel, uFerry.zw);
+              float side = abs(dot(rel, vec2(uFerry.w, -uFerry.z)));
+              float edge = abs(side - min(aft * 0.49, 1.8 + aft * 0.21));
+              float wash = 1.0 - smoothstep(0.12, 0.7 + max(0.0, aft) * 0.05, edge + n - 0.5);
+              wash += smoothstep(17.0, 23.0, aft) * (1.0 - smoothstep(1.8, 4.4, side)) * 0.52;
+              foam += wash * smoothstep(0.0, 3.0, aft) * (1.0 - smoothstep(13.0, 55.0, aft)) * n * 1.7;
+            }
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.85, 0.88, 0.9) * (1.0 - 0.8 * uNight), clamp(foam, 0.0, 1.0));
           }`,
         )

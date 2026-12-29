@@ -8,6 +8,7 @@ import type { System } from "./core/system";
 import { SkySystem } from "./render/sky";
 import { stockholmTimeOfDay } from "./render/sun";
 import { VIEWS, type EngineView } from "./camera/views";
+import { Ferry } from "./actors/ferry";
 import { CityAudio } from "./actors/city-audio";
 import { Crowd } from "./actors/city-people";
 import { Shadows } from "./render/shadows";
@@ -29,6 +30,7 @@ import { CityPhysics, loadRapier } from "./physics/city-physics";
 import { addFurnitureColliders } from "./physics/furniture";
 import { Props } from "./physics/props";
 import { RoadIndex, applyRoads, type RoadsData } from "./city/road-plan";
+import { groundAt } from "./city/terrain";
 import { softGround } from "./city/soft-ground";
 
 /**
@@ -217,9 +219,11 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
     prepare(m);
   };
   const sky = new SkySystem(renderer, scene, quality, shadows);
+  const ferry = new Ferry(quality.waves, prepare, url.get("start") === "quay");
+  scene.add(ferry.root);
   const water = new Water(
     data.islands.map((i) => i.outline),
-    quality,
+    quality, ferry.pose,
   );
   prepare(water.material);
   scene.add(water.mesh, water.far);
@@ -250,7 +254,7 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
     water: [water.mesh, water.far, weather.object, ...(crowd ? [crowd.root] : [])],
     street: [weather.object, water.mesh, water.far],
   });
-  const systems: System[] = [weather, sky, city, ...(crowd ? [crowd] : []), water, ...(clouds ? [clouds] : [])];
+  const systems: System[] = [weather, sky, city, ferry, ...(crowd ? [crowd] : []), water, ...(clouds ? [clouds] : [])];
   const profiler = new Profiler(renderer, url.has("stats"));
 
   // The city's physics, one world for everyone in it: the walker and the car meet in it (the car stops
@@ -273,6 +277,10 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
   const limitShadow = (at: THREE.Object3D, reach: number, casters: THREE.Object3D[]) => shadows.limit(at, reach, casters);
   // the benches and kerbs (actors/sit-spots.ts): `2` within reach of one sits on it
   const spots = sitSpots(data, city.street?.benches);
+  const availableSeat = (x: number, z: number) => {
+    const s = nearestSitSpot(spots, x, z, others.seatedAt);
+    return s && s.distance <= SIT_REACH ? s : null;
+  };
   const sitSpot = (x: number, z: number) => {
     const s = nearestSitSpot(spots, x, z);
     return s && s.distance <= SIT_REACH ? s : null;
@@ -287,7 +295,7 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
   };
   const soft = softGround(data);
   const sound = new CityAudio(data, soft, !!crowd);
-  const walker = new Walker({ onStep: sound.step.bind(sound), scene, camera, canvas, renderer, data, prepare: prepareActor, physics: cityPhysics, limitShadow, model: opts.model, name: opts.name, sitSpot, onClick: tagClick });
+  const walker = new Walker({ onStep: sound.step.bind(sound), scene, camera, canvas, renderer, data, prepare: prepareActor, physics: cityPhysics, limitShadow, model: opts.model, name: opts.name, sitSpot: availableSeat, onClick: tagClick });
   // and a car to drive, if the engine was given one: E beside it gets in, C from the map (or `?drive=1`) goes straight to it
   // and everyone else in the room, as the presence server reports them (actors/others.ts)
   const others = new Others({ garage: opts.garage, scene, camera, renderer, data, prepare: prepareActor, limitShadow, sitSpot });
@@ -336,7 +344,11 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
       controls.enabled = false;
       // the car is parked somewhere to be found
       void car?.preload();
-      await walker.enter();
+      if (url.get("start") === "quay" && !walker.info.figureHeight) {
+        const seat = nearestSitSpot(spots, 342, -1);
+        if (seat) await walker.enter(new THREE.Vector3(seat.x, groundAt(seat.x, seat.z) + 0.1, seat.z), seat.facing);
+        else await walker.enter();
+      } else await walker.enter();
       camera.fov = WALK_FOV;
       // a camera a few metres from a wall needs a nearer near plane than one over the rooftops
       camera.near = WALK_NEAR;
@@ -486,7 +498,7 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
     if (!walker.active || walker.photoMode) return null;
     if (walker.seated) return "2 — stand up";
     if (car && byCar()) return `E — drive the ${car.spec.name}`;
-    const spot = sitSpot(walker.feet.x, walker.feet.z);
+    const spot = availableSeat(walker.feet.x, walker.feet.z);
     if (spot) return spot.kind === "bench" ? "2 — sit on bench" : "2 — sit by the water";
     return car ? "E — call the car" : null;
   };
@@ -622,7 +634,7 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
     // the car steps the physics itself while driven; parked, it only keeps its lamps and pose
     if (car?.loaded) car.showParked(car.active || !others.drivingNear(car.position));
     car?.update(dt);
-    sound.update(engine.focus, camera, engine.mode);
+    sound.update(engine.focus, camera, engine.mode, ferry.root.position);
     updateContacts(walker, car?.root.visible ? car : null);
     glideOver(dt);
     fly(now);

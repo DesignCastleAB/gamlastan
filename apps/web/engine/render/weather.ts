@@ -11,10 +11,9 @@ import { world } from "./uniforms";
  *
  * Sun, moon, stars and clouds follow the clock; the snow comes the last week
  * of the year. So:
- *   - by default a day is clear or overcast by the day itself (a hash of the
- *     date), and overcast is a normal state here, not a failure;
+ *   - a shared day and six-hour period determine cloud and rain;
  *   - from 25 to 31 December it snows;
- *   - rain comes only when asked (`?weather=rain`, or the HUD).
+ *   - showers are more likely on overcast days.
  * `?weather=clear|overcast|rain|snow` overrides all of it.
  *
  * Rain is streaks falling round the camera and a wetness that darkens stone
@@ -30,6 +29,13 @@ function dayHash(t: number): number {
   let h = (d * 2654435761) >>> 0;
   h ^= h >>> 13;
   return (h % 1000) / 1000;
+}
+
+export function forecast(t: number, festiveWeek: boolean): WeatherKind {
+  if (festiveWeek) return "snow";
+  const overcast = dayHash(t) > 0.62;
+  const period = dayHash(t * 4 + 17 * 86_400_000);
+  return period < (overcast ? 0.32 : 0.08) ? "rain" : overcast ? "overcast" : "clear";
 }
 
 export class Weather implements System {
@@ -124,7 +130,7 @@ export class Weather implements System {
     }
     const lastWeek = this.lastWeek;
     const h = dayHash(t);
-    this.kind = this.forced ?? (lastWeek ? "snow" : h > 0.62 ? "overcast" : "clear");
+    this.kind = this.forced ?? forecast(t, lastWeek);
 
     // weather eases in and out; but the first frame starts where it is, so a
     // snapshot of a snowy day is snowy and not the first minute of a flurry

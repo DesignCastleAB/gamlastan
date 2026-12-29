@@ -21,7 +21,7 @@ export const SIT_REACH = 1.5;
 /** Clear of both bench colliders when getting up, or one step in from the quay. */
 export const SEAT_INSET = 0.36;
 /** the quay's spots, this far apart */
-const QUAY_STEP = 8;
+const QUAY_STEP = 1.15;
 /** the island's east side: Skeppsbron, from Slottsbacken down to Räntmästartrappan */
 const QUAY_X_MIN = 250;
 const QUAY_Z = [-130, 130] as const;
@@ -59,12 +59,12 @@ export function sitSpots(data: CityData, benches: readonly Omit<SitSpot, "kind">
 }
 
 /** The nearest spot to (x, z), and how far it is. */
-export function nearestSitSpot(spots: readonly SitSpot[], x: number, z: number): (SitSpot & { distance: number }) | null {
+export function nearestSitSpot(spots: readonly SitSpot[], x: number, z: number, occupied?: (seat: SitSpot) => boolean): (SitSpot & { distance: number }) | null {
   let best: SitSpot | null = null;
   let d2 = Infinity;
   for (const s of spots) {
     const d = (s.x - x) ** 2 + (s.z - z) ** 2;
-    if (d < d2) {
+    if (d < d2 && !occupied?.(s)) {
       best = s;
       d2 = d;
     }

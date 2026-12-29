@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { DynamicResolution } from "../../engine/core/resolution";
+import { nearestSitSpot, sitSpots } from "../../engine/actors/sit-spots";
 import { Vector4 } from "three";
 import { ferryPose } from "../../engine/actors/ferry";
 import { forecast } from "../../engine/render/weather";
@@ -67,4 +69,28 @@ test("players see the same simulated showers, with snow during the Christmas wee
     assert.equal(forecast(t, true), "snow");
   }
   assert.deepEqual(seen, new Set(["rain", "clear", "overcast"]));
+});
+
+test("two visitors can choose adjacent quay seats without overlapping", () => {
+  const seats = sitSpots(city);
+  const a = nearestSitSpot(seats, 342, -1)!;
+  const b = nearestSitSpot(seats, a.x, a.z, seat => Math.hypot(seat.x - a.x, seat.z - a.z) < 0.7)!;
+  assert.ok(b.distance > 1 && b.distance < 1.5);
+  assert.equal(a.facing, b.facing);
+});
+
+test("resolution ignores isolated stalls, adapts within bounds and recovers gradually", () => {
+  const r = new DynamicResolution();
+  const frames = (n: number, ms: number) => { for (let i = 0; i < n; i++) r.sample(ms); };
+  frames(30, 2000);
+  frames(45, 40);
+  assert.equal(r.scale, 1);
+  frames(45, 40);
+  assert.equal(r.scale, 0.9);
+  frames(450, 40);
+  assert.equal(r.scale, 0.7);
+  frames(360, 15);
+  assert.equal(r.scale, 0.7);
+  frames(1440, 15);
+  assert.equal(r.scale, 1);
 });

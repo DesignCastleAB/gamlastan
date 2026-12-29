@@ -166,6 +166,11 @@ export function EngineWorld() {
     window.__engine = Object.assign(engine, { frameMs: () => frameMs });
     window.__game = useGame;
 
+    const onPhoto = (e: Event) => {
+      if (overlays.current) overlays.current.hidden = !!(e as CustomEvent<{ on?: boolean }>).detail?.on;
+    };
+    window.addEventListener("gamlastan:photo", onPhoto);
+
     // the chat box has the keyboard: the walker must not take WASD as steps
     engine.setTyping(useGame.getState().typing);
     const offTyping = useGame.subscribe((s, prev) => {
@@ -264,6 +269,7 @@ export function EngineWorld() {
     return () => {
       window.clearInterval(creditsEvery);
       window.clearInterval(stateEvery);
+      window.removeEventListener("gamlastan:photo", onPhoto);
       offTyping();
       presence.close();
       useGame.getState().setSender(null);
@@ -279,8 +285,8 @@ export function EngineWorld() {
   return (
     <>
       <canvas ref={canvas} style={{ position: "fixed", inset: 0, width: "100%", height: "100%", display: "block" }} />
-      <div ref={credits} className="city-credits" />
       <div ref={overlays}>
+        <div ref={credits} className="city-credits" />
         <div ref={hint} className="city-hint" />
         <div ref={dash} className="city-dash" hidden>
           <b data-v="speed">0</b>

@@ -38,6 +38,8 @@ const out = arg("out", null);
  * scene's `t` replaces the run's); `pose` is [camera, target].
  */
 const SCENES = {
+  square: { pose: [[-2, 16.8, 5], [12, 16.2, 1]] },
+  quay: { pose: [[338, 3.8, -2], [377, 3, 0]] },
   // at eye height up a lane of the old town towards a square: façades close by, lindens at the end
   street: { pose: [[-111, 3.9, -118], [-108, 4.6, -150]] },
   // the same after dark: the lanterns' light map and the lit windows
@@ -123,8 +125,16 @@ let readyMs = null;
 for (const [query, group] of pages) {
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
   page.on("pageerror", (e) => errors.push(e.message.slice(0, 200)));
+  await page.addInitScript(() => {
+    localStorage.setItem("gamlastan.name", "Probe");
+    localStorage.setItem("gamlastan.help-seen", "1");
+  });
   const t0 = Date.now();
   await page.goto(`${base}?${query}`, { waitUntil: "domcontentloaded" });
+  // The game mounts only after the player has entered through the landing page.
+  if (await page.locator("#landing-name").count()) {
+    await page.locator(".landing-go").click();
+  }
   await page.waitForFunction(() => window.__engine?.ready === true, null, { timeout: 180000 });
   readyMs ??= Date.now() - t0;
   await page.evaluate(installProbe);

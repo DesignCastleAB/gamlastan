@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { MapControls } from "three/examples/jsm/controls/MapControls.js";
 import { advance, clock, setSpeed } from "./core/clock";
+import { DynamicResolution } from "./core/resolution";
 import { readQuality, type Quality } from "./core/quality";
 import { disposeLoaders } from "./core/loaders";
 import { Profiler } from "./core/profiler";
@@ -497,9 +498,10 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
     if (car?.state === "driving") return `E — get out${more ? " · G — next car" : ""}`;
     if (!walker.active || walker.photoMode) return null;
     if (walker.seated) return "2 — stand up";
-    if (car && byCar()) return `E — drive the ${car.spec.name}`;
     const spot = availableSeat(walker.feet.x, walker.feet.z);
-    if (spot) return spot.kind === "bench" ? "2 — sit on bench" : "2 — sit by the water";
+    const sitHint = spot ? (spot.kind === "bench" ? "2 — sit on bench" : "2 — sit by the water") : null;
+    if (car && byCar()) return `E — drive the ${car.spec.name}${sitHint ? ` · ${sitHint}` : ""}`;
+    if (sitHint) return sitHint;
     return car ? "E — call the car" : null;
   };
   const onKey = (e: KeyboardEvent) => {
@@ -595,11 +597,14 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
   };
   setView((url.get("view") as EngineView) ?? "home");
 
-  // sizing
+  // Keep fixed quality requests and automated captures reproducible.
+  const resolution = !snap && !url.has("q") && !url.has("qset") ? new DynamicResolution() : null;
+  let photo = false;
   const resize = () => {
     const w = canvas.clientWidth || window.innerWidth;
     const h = canvas.clientHeight || window.innerHeight;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, quality.dpr));
+    const scale = photo ? 1 : resolution?.scale ?? 1;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, quality.dpr) * scale);
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
@@ -623,6 +628,12 @@ export function createEngine(canvas: HTMLCanvasElement, opts: EngineOptions): En
     const dt = last ? now - last : 16.7;
     last = now;
 
+    if (resolution && frames >= READY_FRAMES && !document.hidden) {
+      if (photo !== walker.photoMode) {
+        photo = walker.photoMode;
+        if (resolution.scale !== 1) resize();
+      } else if (!photo && (walker.active || car?.active) && resolution.sample(dt)) resize();
+    }
     advance(dt);
     worldUniforms.uTime.value = (clock.t / 1000) % 100_000;
     for (const s of systems) s.update(dt);
